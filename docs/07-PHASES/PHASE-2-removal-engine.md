@@ -102,11 +102,11 @@
 
 ## E2.2 — Mask & region ops (area: engine/mask)
 
-- [ ] **P2-011** — Region types
+- [x] **P2-011** — Region types
   - **Type:** feat · **Area:** engine/mask · **Est:** M · **Deps:** — · **Prio:** P1
   - **Spec:** Domain types: box, polygon, RLE mask; region {kind: template|text|hint, confidence, source_model}; versioned serde schema.
   - **AC:**
-    - [ ] schema versioned + roundtrip tested
+    - [x] schema versioned + roundtrip tested
 
 - [ ] **P2-012** — RLE codec
   - **Type:** feat · **Area:** engine/mask · **Est:** M · **Deps:** P2-011 · **Prio:** P1
