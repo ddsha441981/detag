@@ -15,13 +15,13 @@ quality gates, observability. Provenance marks (C2PA) are preserved by
 default; stripping them is a gated feature, and invisible-watermark
 (SynthID-class) removal is research-only — see the compliance doc.
 
-## Status (2026-11-25)
+## Status (2026-11-28)
 
-**v0.1.0** released 2026-11-25 (tag `v0.1.0`) — Phase 1 (Identity &
-Billing) is 111/111 tickets done, COMPLETE, 216/672 overall
-(Phase 0: 105/108). 1,318 tests green (`just verify`), CI green
-(#115 on the v0.1.0 fix push; #110–#112, #114 green) except
-Commits #110 red (historical docs commit, not rewritten).
+**v0.2.0** released 2026-11-28 (tag `v0.2.0`) — epic E2.1 (Media
+intake) is 10/10 tickets done, COMPLETE, Phase 2 at 10/102, 226/672
+overall (Phase 0: 105/108, Phase 1: 111/111). 1,448 tests green
+(`just verify`), CI #131 pending on the CI-FAIL-035 fix push; Commits
+#110 stays red (historical docs commit, not rewritten).
 
 Live now: JWT auth + email verify, API keys (create/rotate/revoke,
 per-key rate limits), roles + permission matrix, plans/quota/feature
@@ -31,9 +31,16 @@ admin usage view + CSV export, reconciliation, abuse spike detection,
 support tooling (user view/lookup, quota grants, refund guidance,
 ticket notes), email preferences + 21-template matrix.
 
-Not built yet: the removal engine itself (Phase 2, 0/102) — job
-creation is a 501 stub, so no watermark can be removed yet. No console
-(Phase 4), no video pipeline (Phase 3), nothing deployed.
+Not built yet: the removal itself (Phase 2, E2.2 Mask & region ops
+next — current ticket P2-011 Region types) — job creation is a 501
+stub, so no watermark can be removed yet. No console (Phase 4), no
+video pipeline (Phase 3), nothing deployed.
+
+Live in E2.1: media sniffing (incl. TIFF + AVIF), the image decoder
+matrix, EXIF + ICC + orientation handling, dimension guards, the decode
+memory budget, SHA-256 + perceptual hashing, and the wired intake suite
+— all parse-only / in-process so far, with the intake spec pinning the
+contract (formats, error codes PF-2001/2003/2005/2007, budgets).
 
 ## Docs
 
