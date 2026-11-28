@@ -14,6 +14,7 @@ pub mod intake;
 pub mod mask;
 pub mod metrics;
 pub mod orientation;
+pub mod region;
 pub mod registry;
 pub mod suite;
 
