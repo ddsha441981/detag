@@ -13,6 +13,7 @@ pub mod inpaint;
 pub mod intake;
 pub mod mask;
 pub mod metrics;
+pub mod morphology;
 pub mod orientation;
 pub mod region;
 pub mod registry;

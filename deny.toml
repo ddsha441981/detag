@@ -116,6 +116,16 @@ ignore = [
     "RUSTSEC-2026-0543",
     "RUSTSEC-2026-0555",
     "RUSTSEC-2026-0559",
+    # RUSTSEC-2026-0192 — ttf-parser 0.25.1 unmaintained (via
+    # imageproc 0.25.1 -> ab_glyph 0.2.32 -> owned_ttf_parser 0.25.1;
+    # entered with P2-013's imageproc dependency). The advisory says
+    # "No safe upgrade is available!" and names skrifa as the
+    # alternative — migrating imageproc's font path to skrifa is out of
+    # scope (no ticket). ttf-parser is a font parser; the morphology
+    # ops this ticket adds never touch imageproc's text-drawing path.
+    # Remove when imageproc ships a release without ttf-parser, or
+    # when the workspace drops imageproc.
+    "RUSTSEC-2026-0192",
 ]
 
 [licenses]

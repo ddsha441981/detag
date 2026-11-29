@@ -115,11 +115,11 @@
     - [x] fuzz clean
     - [x] roundtrip 1000 cases
 
-- [ ] **P2-013** — Morphology ops
+- [x] **P2-013** — Morphology ops
   - **Type:** feat · **Area:** engine/mask · **Est:** M · **Deps:** P2-012 · **Prio:** P1
   - **Spec:** Dilate/erode/close/open via imageproc; policy radii from quality policy (dilate for fair metrics); config-tunable, changes need ADR.
   - **AC:**
-    - [ ] idempotence bounds tested
+    - [x] idempotence bounds tested
 
 - [ ] **P2-014** — Feather + blend
   - **Type:** feat · **Area:** engine/mask · **Est:** M · **Deps:** P2-013 · **Prio:** P1

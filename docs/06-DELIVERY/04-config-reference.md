@@ -58,6 +58,10 @@
 | `PF_MAIL_FROM` | `noreply@detag.local` | mailer |
 | `PF_METRICS_HOST` | `127.0.0.1` | api, worker |
 | `PF_METRICS_PORT` | `9090` | api |
+| `PF_MORPH_CLOSE_RADIUS` | `1` | worker/engine |
+| `PF_MORPH_DILATE_RADIUS` | `2` | worker/engine |
+| `PF_MORPH_ERODE_RADIUS` | `1` | worker/engine |
+| `PF_MORPH_OPEN_RADIUS` | `1` | worker/engine |
 | `PF_OTEL_ENDPOINT` | (empty) | all |
 | `PF_PASSWORD_PWNED_CHECK` | `false` | api |
 | `PF_PASSWORD_PWNED_URL` | `https://api.pwnedpasswords.com` | api |

@@ -63,6 +63,12 @@ impl ConfigError {
     }
 }
 
+/// Largest morphology structuring radius any op accepts (P2-013,
+/// ADR-0081): a radius above 64 px is outside any realistic mask
+/// cleanup or metric band. Single source of truth — the engine
+/// re-exports this const rather than defining its own.
+pub const MAX_MORPH_RADIUS: u8 = 64;
+
 /// Typed settings for the whole workspace (api, worker, engine, billing,
 /// mailer). Flat struct on purpose: env vars map 1:1 to fields
 /// (`PF_DATABASE_URL` -> `database_url`), so the loader needs no
@@ -338,6 +344,18 @@ pub struct Settings {
     pub engine_gpu: u8,
     /// Env: PF_ENGINE_TILES_MAX
     pub engine_tiles_max: u32,
+    /// Env: PF_MORPH_DILATE_RADIUS — morphology dilation radius,
+    /// px (P2-013, ADR-0081): the metric-fairness band. Default 2.
+    pub morph_dilate_radius: u8,
+    /// Env: PF_MORPH_ERODE_RADIUS — morphology erosion radius,
+    /// px (P2-013, ADR-0081). Default 1.
+    pub morph_erode_radius: u8,
+    /// Env: PF_MORPH_OPEN_RADIUS — morphology opening radius, px
+    /// (P2-013, ADR-0081). Default 1.
+    pub morph_open_radius: u8,
+    /// Env: PF_MORPH_CLOSE_RADIUS — morphology closing radius, px
+    /// (P2-013, ADR-0081). Default 1.
+    pub morph_close_radius: u8,
     /// Env: PF_RESULTS_TTL_FREE_H — result retention, hours.
     pub results_ttl_free_h: u64,
     /// Env: PF_RESULTS_TTL_PRO_H — result retention, hours.
@@ -629,6 +647,10 @@ impl Default for Settings {
             engine_models_dir: "./models".to_string(),
             engine_gpu: 0,
             engine_tiles_max: 1024,
+            morph_dilate_radius: 2,
+            morph_erode_radius: 1,
+            morph_open_radius: 1,
+            morph_close_radius: 1,
             results_ttl_free_h: 6,
             results_ttl_pro_h: 24,
             results_ttl_business_h: 72,
@@ -757,6 +779,10 @@ const FIELD_VARS: &[(&str, &str)] = &[
     ("engine_models_dir", "PF_ENGINE_MODELS_DIR"),
     ("engine_gpu", "PF_ENGINE_GPU"),
     ("engine_tiles_max", "PF_ENGINE_TILES_MAX"),
+    ("morph_dilate_radius", "PF_MORPH_DILATE_RADIUS"),
+    ("morph_erode_radius", "PF_MORPH_ERODE_RADIUS"),
+    ("morph_open_radius", "PF_MORPH_OPEN_RADIUS"),
+    ("morph_close_radius", "PF_MORPH_CLOSE_RADIUS"),
     ("results_ttl_free_h", "PF_RESULTS_TTL_FREE_H"),
     ("results_ttl_pro_h", "PF_RESULTS_TTL_PRO_H"),
     ("results_ttl_business_h", "PF_RESULTS_TTL_BUSINESS_H"),
@@ -986,6 +1012,10 @@ impl Settings {
             engine_models_dir: field!(engine_models_dir, String),
             engine_gpu: field!(engine_gpu, u8),
             engine_tiles_max: field!(engine_tiles_max, u32),
+            morph_dilate_radius: field!(morph_dilate_radius, u8),
+            morph_erode_radius: field!(morph_erode_radius, u8),
+            morph_open_radius: field!(morph_open_radius, u8),
+            morph_close_radius: field!(morph_close_radius, u8),
             results_ttl_free_h: field!(results_ttl_free_h, u64),
             results_ttl_pro_h: field!(results_ttl_pro_h, u64),
             results_ttl_business_h: field!(results_ttl_business_h, u64),
@@ -1232,6 +1262,16 @@ impl Settings {
         }
         if self.engine_tiles_max == 0 {
             invalid("PF_ENGINE_TILES_MAX", "must be >= 1".to_string());
+        }
+        for (var, radius) in [
+            ("PF_MORPH_DILATE_RADIUS", self.morph_dilate_radius),
+            ("PF_MORPH_ERODE_RADIUS", self.morph_erode_radius),
+            ("PF_MORPH_OPEN_RADIUS", self.morph_open_radius),
+            ("PF_MORPH_CLOSE_RADIUS", self.morph_close_radius),
+        ] {
+            if radius > MAX_MORPH_RADIUS {
+                invalid(var, format!("must be 0..={MAX_MORPH_RADIUS}"));
+            }
         }
         if self.rate_limit_ip_burst == 0 {
             invalid("PF_RATE_LIMIT_IP_BURST", "must be >= 1".to_string());
@@ -1737,6 +1777,10 @@ mod tests {
         assert_eq!(s.engine_models_dir, "./models");
         assert_eq!(s.engine_gpu, 0);
         assert_eq!(s.engine_tiles_max, 1024);
+        assert_eq!(s.morph_dilate_radius, 2);
+        assert_eq!(s.morph_erode_radius, 1);
+        assert_eq!(s.morph_open_radius, 1);
+        assert_eq!(s.morph_close_radius, 1);
         assert_eq!(s.results_ttl_free_h, 6);
         assert_eq!(s.results_ttl_pro_h, 24);
         assert_eq!(s.results_ttl_business_h, 72);
