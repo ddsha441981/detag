@@ -108,12 +108,12 @@
   - **AC:**
     - [x] schema versioned + roundtrip tested
 
-- [ ] **P2-012** — RLE codec
+- [x] **P2-012** — RLE codec
   - **Type:** feat · **Area:** engine/mask · **Est:** M · **Deps:** P2-011 · **Prio:** P1
   - **Spec:** Binary RLE mask codec; roundtrip property tests + fuzz (no panic, size bounds); used in job events + reports.
   - **AC:**
-    - [ ] fuzz clean
-    - [ ] roundtrip 1000 cases
+    - [x] fuzz clean
+    - [x] roundtrip 1000 cases
 
 - [ ] **P2-013** — Morphology ops
   - **Type:** feat · **Area:** engine/mask · **Est:** M · **Deps:** P2-012 · **Prio:** P1

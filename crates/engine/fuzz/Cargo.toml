@@ -28,3 +28,10 @@ path = "fuzz_targets/exif_parse.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "rle_codec"
+path = "fuzz_targets/rle_codec.rs"
+test = false
+doc = false
+bench = false

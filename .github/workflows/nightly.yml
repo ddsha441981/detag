@@ -67,12 +67,21 @@ jobs:
       - name: fuzz EXIF parser (5 min)
         working-directory: crates/engine
         run: cargo +nightly fuzz run exif_parse -- -max_total_time=300
+      - name: fuzz RLE codec (2 min)
+        working-directory: crates/engine
+        run: cargo +nightly fuzz run rle_codec -- -max_total_time=120
       - name: upload crash artifacts
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: fuzz-artifacts-exif_parse
           path: crates/engine/fuzz/artifacts/exif_parse/
+      - name: upload RLE crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts-rle_codec
+          path: crates/engine/fuzz/artifacts/rle_codec/
 
   quarantined:
     # P0-099: list quarantined tests (#[ignore = "flaky:<issue>"])

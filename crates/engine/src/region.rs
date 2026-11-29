@@ -32,11 +32,16 @@
 //! `runs` alternates starting with the BACKGROUND (0) count: runs[0]
 //! background pixels, runs[1] foreground pixels, runs[2] background,
 //! and so on, row-major over `width * height` pixels. Every run is
-//! `> 0` (no zero-length runs — a zero run is a malformed encoding,
-//! not an empty stretch) and the runs sum to exactly `width *
-//! height`. The codec ticket (P2-012) owns encode/decode; this ticket
-//! owns only the shape + its validation, so a region can already be
-//! constructed, validated, and round-tripped before the codec exists.
+//! `> 0` — EXCEPT runs[0], which may be `0` when the mask starts
+//! with a foreground pixel (the ADR-0080 correction, P2-012: a
+//! binary string starting with `1` cannot be written as
+//! background-first alternating runs with every run `> 0`, so the
+//! literal rule made `encode` partial — half of all masks
+//! unencodable. A zero run at any index `> 0` is still malformed).
+//! The runs sum to exactly `width * height`. The codec ticket
+//! (P2-012) owns encode/decode; this ticket owns only the shape +
+//! its validation, so a region can already be constructed,
+//! validated, and round-tripped before the codec exists.
 //!
 //! # Validation is fail-closed
 //!
@@ -148,9 +153,11 @@ pub enum RegionShape {
     },
     /// Run-length-encoded binary mask, row-major over `width *
     /// height` pixels. Runs alternate starting with the background
-    /// (0) count; every run is `> 0`; the runs sum to exactly
-    /// `width * height`. The codec is P2-012's; this is the data
-    /// shape it encodes.
+    /// (0) count; runs[0] may be `0` when the mask starts with a
+    /// foreground pixel (the ADR-0080 correction — the only zero
+    /// run the format allows); every other run is `> 0`; the runs
+    /// sum to exactly `width * height`. The codec is P2-012's; this
+    /// is the data shape it encodes.
     RleMask {
         /// Mask width in pixels, `>= 1`.
         width: u32,
@@ -283,7 +290,10 @@ impl RegionShape {
                 }
                 let mut sum: u64 = 0;
                 for (i, run) in runs.iter().enumerate() {
-                    if *run == 0 {
+                    // runs[0] may be 0 (mask starts with foreground
+                    // — the ADR-0080 correction); any later zero
+                    // run is malformed.
+                    if i > 0 && *run == 0 {
                         return Err(RegionError::InvalidShape(format!(
                             "rle mask run {i} is zero-length"
                         )));
@@ -518,7 +528,10 @@ mod tests {
     }
 
     fn rle_region() -> Region {
-        // 4x2 mask: row 0 = 00##, row 1 = ##00 — runs [2, 2, 2, 2].
+        // 4x2 mask: runs [2, 2, 2, 2] decode row-major to row 0 =
+        // 00##, row 1 = 00## (the runs continue across the row
+        // boundary — the old comment said row 1 was ##00, which
+        // would be runs [2, 4, 2]; corrected by P2-012).
         Region {
             shape: RegionShape::RleMask {
                 width: 4,
@@ -780,12 +793,13 @@ mod tests {
     }
 
     #[test]
-    fn rle_zero_run_and_empty_runs_rejected() {
+    fn rle_zero_run_past_first_and_empty_runs_rejected() {
+        // A zero run past index 0 is malformed.
         let zero = Region {
             shape: RegionShape::RleMask {
                 width: 4,
                 height: 2,
-                runs: vec![0, 8],
+                runs: vec![2, 0, 6],
             },
             kind: RegionKind::Hint,
             confidence: 1.0,
@@ -809,6 +823,25 @@ mod tests {
             empty.validate(100, 80),
             Err(RegionError::InvalidShape(_))
         ));
+    }
+
+    #[test]
+    fn rle_leading_zero_run_valid_for_foreground_first_mask() {
+        // The ADR-0080 correction: runs[0] == 0 is the ONLY zero
+        // run allowed — it says the mask starts with foreground.
+        // [0, 8] is the all-foreground 4x2 mask.
+        let all_fg = Region {
+            shape: RegionShape::RleMask {
+                width: 4,
+                height: 2,
+                runs: vec![0, 8],
+            },
+            kind: RegionKind::Hint,
+            confidence: 1.0,
+            source_model: None,
+        };
+        all_fg.validate(100, 80).expect("leading zero validates");
+        assert_eq!(all_fg.area(), 8);
     }
 
     #[test]

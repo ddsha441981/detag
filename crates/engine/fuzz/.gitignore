@@ -6,3 +6,4 @@ coverage
 # `seed-*` files are the starting corpus and ARE tracked.
 corpus/*/*
 !corpus/exif_parse/seed-*
+!corpus/rle_codec/seed-*
