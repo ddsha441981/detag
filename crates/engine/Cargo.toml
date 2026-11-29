@@ -34,6 +34,9 @@ exif = { workspace = true }
 # ICC profile extraction (P2-004): sha2 for the metadata-fragment
 # fingerprint; already in the lock (dev-deps/benches), no new crate.
 sha2 = { workspace = true }
+# Morphology (P2-013): imageproc with default-features OFF — its
+# defaults enable image/default (see workspace Cargo.toml).
+imageproc = { workspace = true }
 
 [dev-dependencies]
 criterion.workspace = true
