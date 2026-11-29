@@ -6,6 +6,7 @@ pub mod cli;
 pub mod detect;
 pub mod encode;
 pub mod exif;
+pub mod feather;
 pub mod guards;
 pub mod hash;
 pub mod icc;

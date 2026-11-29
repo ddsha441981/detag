@@ -56,6 +56,7 @@
 | `PF_MAILER_RESET_CAP_PER_HOUR` | `3` | mailer |
 | `PF_MAILER_VERIFY_CAP_PER_HOUR` | `3` | mailer |
 | `PF_MAIL_FROM` | `noreply@detag.local` | mailer |
+| `PF_MASK_FEATHER_RADIUS` | `3` | worker/engine |
 | `PF_METRICS_HOST` | `127.0.0.1` | api, worker |
 | `PF_METRICS_PORT` | `9090` | api |
 | `PF_MORPH_CLOSE_RADIUS` | `1` | worker/engine |

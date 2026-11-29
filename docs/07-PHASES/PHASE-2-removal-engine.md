@@ -121,11 +121,11 @@
   - **AC:**
     - [x] idempotence bounds tested
 
-- [ ] **P2-014** — Feather + blend
+- [x] **P2-014** — Feather + blend
   - **Type:** feat · **Area:** engine/mask · **Est:** M · **Deps:** P2-013 · **Prio:** P1
   - **Spec:** Gaussian feather along mask edge + alpha composite paste-back; edge-quality golden cases (halo artifact check).
   - **AC:**
-    - [ ] halo cases pass
+    - [x] halo cases pass
 
 - [ ] **P2-015** — NMS + region merge
   - **Type:** feat · **Area:** engine/mask · **Est:** S · **Deps:** P2-014 · **Prio:** P1
