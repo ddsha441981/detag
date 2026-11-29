@@ -69,6 +69,12 @@ impl ConfigError {
 /// re-exports this const rather than defining its own.
 pub const MAX_MORPH_RADIUS: u8 = 64;
 
+/// Largest mask feather radius any op accepts (P2-014, ADR-0082):
+/// a feather above 64 px smears the mask edge across the whole
+/// region it was meant to hide. Single source of truth — the engine
+/// re-exports this const rather than defining its own.
+pub const MAX_FEATHER_RADIUS: u8 = 64;
+
 /// Typed settings for the whole workspace (api, worker, engine, billing,
 /// mailer). Flat struct on purpose: env vars map 1:1 to fields
 /// (`PF_DATABASE_URL` -> `database_url`), so the loader needs no
@@ -356,6 +362,10 @@ pub struct Settings {
     /// Env: PF_MORPH_CLOSE_RADIUS — morphology closing radius, px
     /// (P2-013, ADR-0081). Default 1.
     pub morph_close_radius: u8,
+    /// Env: PF_MASK_FEATHER_RADIUS — mask feather radius, px
+    /// (P2-014, ADR-0082): the Gaussian transition band each side
+    /// of the mask edge at paste-back. Default 3.
+    pub mask_feather_radius: u8,
     /// Env: PF_RESULTS_TTL_FREE_H — result retention, hours.
     pub results_ttl_free_h: u64,
     /// Env: PF_RESULTS_TTL_PRO_H — result retention, hours.
@@ -651,6 +661,7 @@ impl Default for Settings {
             morph_erode_radius: 1,
             morph_open_radius: 1,
             morph_close_radius: 1,
+            mask_feather_radius: 3,
             results_ttl_free_h: 6,
             results_ttl_pro_h: 24,
             results_ttl_business_h: 72,
@@ -783,6 +794,7 @@ const FIELD_VARS: &[(&str, &str)] = &[
     ("morph_erode_radius", "PF_MORPH_ERODE_RADIUS"),
     ("morph_open_radius", "PF_MORPH_OPEN_RADIUS"),
     ("morph_close_radius", "PF_MORPH_CLOSE_RADIUS"),
+    ("mask_feather_radius", "PF_MASK_FEATHER_RADIUS"),
     ("results_ttl_free_h", "PF_RESULTS_TTL_FREE_H"),
     ("results_ttl_pro_h", "PF_RESULTS_TTL_PRO_H"),
     ("results_ttl_business_h", "PF_RESULTS_TTL_BUSINESS_H"),
@@ -1016,6 +1028,7 @@ impl Settings {
             morph_erode_radius: field!(morph_erode_radius, u8),
             morph_open_radius: field!(morph_open_radius, u8),
             morph_close_radius: field!(morph_close_radius, u8),
+            mask_feather_radius: field!(mask_feather_radius, u8),
             results_ttl_free_h: field!(results_ttl_free_h, u64),
             results_ttl_pro_h: field!(results_ttl_pro_h, u64),
             results_ttl_business_h: field!(results_ttl_business_h, u64),
@@ -1272,6 +1285,12 @@ impl Settings {
             if radius > MAX_MORPH_RADIUS {
                 invalid(var, format!("must be 0..={MAX_MORPH_RADIUS}"));
             }
+        }
+        if self.mask_feather_radius > MAX_FEATHER_RADIUS {
+            invalid(
+                "PF_MASK_FEATHER_RADIUS",
+                format!("must be 0..={MAX_FEATHER_RADIUS}"),
+            );
         }
         if self.rate_limit_ip_burst == 0 {
             invalid("PF_RATE_LIMIT_IP_BURST", "must be >= 1".to_string());
@@ -1781,6 +1800,7 @@ mod tests {
         assert_eq!(s.morph_erode_radius, 1);
         assert_eq!(s.morph_open_radius, 1);
         assert_eq!(s.morph_close_radius, 1);
+        assert_eq!(s.mask_feather_radius, 3);
         assert_eq!(s.results_ttl_free_h, 6);
         assert_eq!(s.results_ttl_pro_h, 24);
         assert_eq!(s.results_ttl_business_h, 72);
