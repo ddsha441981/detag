@@ -366,6 +366,11 @@ pub struct Settings {
     /// (P2-014, ADR-0082): the Gaussian transition band each side
     /// of the mask edge at paste-back. Default 3.
     pub mask_feather_radius: u8,
+    /// Env: PF_NMS_IOU_THRESHOLD — NMS / region-merge IoU
+    /// threshold (P2-015, ADR-0083): two regions whose bbox IoU is
+    /// `>=` this merge into one (user hints win precedence).
+    /// Default 0.5.
+    pub nms_iou_threshold: f32,
     /// Env: PF_RESULTS_TTL_FREE_H — result retention, hours.
     pub results_ttl_free_h: u64,
     /// Env: PF_RESULTS_TTL_PRO_H — result retention, hours.
@@ -662,6 +667,7 @@ impl Default for Settings {
             morph_open_radius: 1,
             morph_close_radius: 1,
             mask_feather_radius: 3,
+            nms_iou_threshold: 0.5,
             results_ttl_free_h: 6,
             results_ttl_pro_h: 24,
             results_ttl_business_h: 72,
@@ -795,6 +801,7 @@ const FIELD_VARS: &[(&str, &str)] = &[
     ("morph_open_radius", "PF_MORPH_OPEN_RADIUS"),
     ("morph_close_radius", "PF_MORPH_CLOSE_RADIUS"),
     ("mask_feather_radius", "PF_MASK_FEATHER_RADIUS"),
+    ("nms_iou_threshold", "PF_NMS_IOU_THRESHOLD"),
     ("results_ttl_free_h", "PF_RESULTS_TTL_FREE_H"),
     ("results_ttl_pro_h", "PF_RESULTS_TTL_PRO_H"),
     ("results_ttl_business_h", "PF_RESULTS_TTL_BUSINESS_H"),
@@ -1029,6 +1036,7 @@ impl Settings {
             morph_open_radius: field!(morph_open_radius, u8),
             morph_close_radius: field!(morph_close_radius, u8),
             mask_feather_radius: field!(mask_feather_radius, u8),
+            nms_iou_threshold: field!(nms_iou_threshold, f32),
             results_ttl_free_h: field!(results_ttl_free_h, u64),
             results_ttl_pro_h: field!(results_ttl_pro_h, u64),
             results_ttl_business_h: field!(results_ttl_business_h, u64),
@@ -1290,6 +1298,12 @@ impl Settings {
             invalid(
                 "PF_MASK_FEATHER_RADIUS",
                 format!("must be 0..={MAX_FEATHER_RADIUS}"),
+            );
+        }
+        if !self.nms_iou_threshold.is_finite() || !(0.0..=1.0).contains(&self.nms_iou_threshold) {
+            invalid(
+                "PF_NMS_IOU_THRESHOLD",
+                "must be finite and in 0.0..=1.0".to_string(),
             );
         }
         if self.rate_limit_ip_burst == 0 {
@@ -1801,6 +1815,7 @@ mod tests {
         assert_eq!(s.morph_open_radius, 1);
         assert_eq!(s.morph_close_radius, 1);
         assert_eq!(s.mask_feather_radius, 3);
+        assert_eq!(s.nms_iou_threshold, 0.5);
         assert_eq!(s.results_ttl_free_h, 6);
         assert_eq!(s.results_ttl_pro_h, 24);
         assert_eq!(s.results_ttl_business_h, 72);

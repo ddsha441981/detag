@@ -127,11 +127,11 @@
   - **AC:**
     - [x] halo cases pass
 
-- [ ] **P2-015** — NMS + region merge
+- [x] **P2-015** — NMS + region merge
   - **Type:** feat · **Area:** engine/mask · **Est:** S · **Deps:** P2-014 · **Prio:** P1
   - **Spec:** Non-max suppression for detections; overlap merge policy (IoU threshold); user hints win precedence, merge logged.
   - **AC:**
-    - [ ] precedence tested
+    - [x] precedence tested
 
 - [ ] **P2-016** — Tile planner
   - **Type:** feat · **Area:** engine/mask · **Est:** M · **Deps:** P2-015 · **Prio:** P1
