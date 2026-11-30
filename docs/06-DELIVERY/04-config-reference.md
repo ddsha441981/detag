@@ -63,6 +63,7 @@
 | `PF_MORPH_DILATE_RADIUS` | `2` | worker/engine |
 | `PF_MORPH_ERODE_RADIUS` | `1` | worker/engine |
 | `PF_MORPH_OPEN_RADIUS` | `1` | worker/engine |
+| `PF_NMS_IOU_THRESHOLD` | `0.5` | worker/engine |
 | `PF_OTEL_ENDPOINT` | (empty) | all |
 | `PF_PASSWORD_PWNED_CHECK` | `false` | api |
 | `PF_PASSWORD_PWNED_URL` | `https://api.pwnedpasswords.com` | api |
