@@ -348,8 +348,19 @@ pub struct Settings {
     pub engine_models_dir: String,
     /// Env: PF_ENGINE_GPU — GPU device count; 0 means CPU-only/off.
     pub engine_gpu: u8,
-    /// Env: PF_ENGINE_TILES_MAX
+    /// Env: PF_ENGINE_TILES_MAX — max tile EDGE in px (P2-016,
+    /// ADR-0084): the tech-stack cap, "tiled <= 1024 px". NOT a
+    /// tile count — 1024 as a count would never bind (an 8000 px
+    /// image needs at most 81 tiles at the 1024 edge).
     pub engine_tiles_max: u32,
+    /// Env: PF_TILE_OVERLAP_PX — tile overlap in px (P2-016,
+    /// ADR-0084): exactly twice the blend margin, so each
+    /// abutting tile gets a full blend ramp. Default 64.
+    pub tile_overlap_px: u32,
+    /// Env: PF_TILE_BLEND_MARGIN_PX — blend margin in px (P2-016,
+    /// ADR-0084): the cross-fade ramp P2-049 blends inside on
+    /// tile edges. Default 32.
+    pub tile_blend_margin_px: u32,
     /// Env: PF_MORPH_DILATE_RADIUS — morphology dilation radius,
     /// px (P2-013, ADR-0081): the metric-fairness band. Default 2.
     pub morph_dilate_radius: u8,
@@ -662,6 +673,8 @@ impl Default for Settings {
             engine_models_dir: "./models".to_string(),
             engine_gpu: 0,
             engine_tiles_max: 1024,
+            tile_overlap_px: 64,
+            tile_blend_margin_px: 32,
             morph_dilate_radius: 2,
             morph_erode_radius: 1,
             morph_open_radius: 1,
@@ -796,6 +809,8 @@ const FIELD_VARS: &[(&str, &str)] = &[
     ("engine_models_dir", "PF_ENGINE_MODELS_DIR"),
     ("engine_gpu", "PF_ENGINE_GPU"),
     ("engine_tiles_max", "PF_ENGINE_TILES_MAX"),
+    ("tile_overlap_px", "PF_TILE_OVERLAP_PX"),
+    ("tile_blend_margin_px", "PF_TILE_BLEND_MARGIN_PX"),
     ("morph_dilate_radius", "PF_MORPH_DILATE_RADIUS"),
     ("morph_erode_radius", "PF_MORPH_ERODE_RADIUS"),
     ("morph_open_radius", "PF_MORPH_OPEN_RADIUS"),
@@ -1031,6 +1046,8 @@ impl Settings {
             engine_models_dir: field!(engine_models_dir, String),
             engine_gpu: field!(engine_gpu, u8),
             engine_tiles_max: field!(engine_tiles_max, u32),
+            tile_overlap_px: field!(tile_overlap_px, u32),
+            tile_blend_margin_px: field!(tile_blend_margin_px, u32),
             morph_dilate_radius: field!(morph_dilate_radius, u8),
             morph_erode_radius: field!(morph_erode_radius, u8),
             morph_open_radius: field!(morph_open_radius, u8),
@@ -1283,6 +1300,21 @@ impl Settings {
         }
         if self.engine_tiles_max == 0 {
             invalid("PF_ENGINE_TILES_MAX", "must be >= 1".to_string());
+        }
+        if self.tile_overlap_px >= self.engine_tiles_max {
+            invalid(
+                "PF_TILE_OVERLAP_PX",
+                format!("must be < PF_ENGINE_TILES_MAX ({})", self.engine_tiles_max),
+            );
+        }
+        if u64::from(self.tile_blend_margin_px) * 2 > u64::from(self.tile_overlap_px) {
+            invalid(
+                "PF_TILE_BLEND_MARGIN_PX",
+                format!(
+                    "2 * blend margin ({}) must be <= tile overlap ({})",
+                    self.tile_blend_margin_px, self.tile_overlap_px
+                ),
+            );
         }
         for (var, radius) in [
             ("PF_MORPH_DILATE_RADIUS", self.morph_dilate_radius),
@@ -1810,6 +1842,8 @@ mod tests {
         assert_eq!(s.engine_models_dir, "./models");
         assert_eq!(s.engine_gpu, 0);
         assert_eq!(s.engine_tiles_max, 1024);
+        assert_eq!(s.tile_overlap_px, 64);
+        assert_eq!(s.tile_blend_margin_px, 32);
         assert_eq!(s.morph_dilate_radius, 2);
         assert_eq!(s.morph_erode_radius, 1);
         assert_eq!(s.morph_open_radius, 1);

@@ -133,11 +133,11 @@
   - **AC:**
     - [x] precedence tested
 
-- [ ] **P2-016** — Tile planner
+- [x] **P2-016** — Tile planner
   - **Type:** feat · **Area:** engine/mask · **Est:** M · **Deps:** P2-015 · **Prio:** P1
   - **Spec:** Plan tiles (<=1024) covering mask bboxes with overlap + blend margins; adversarial layouts tested (corner masks, huge masks).
   - **AC:**
-    - [ ] tile coverage == full mask
+    - [x] tile coverage == full mask
 
 - [ ] **P2-017** — Coordinate spaces
   - **Type:** feat · **Area:** engine/mask · **Est:** S · **Deps:** P2-016 · **Prio:** P1

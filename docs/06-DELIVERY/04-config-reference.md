@@ -108,6 +108,8 @@
 | `PF_STRIPE_WEBHOOK_SECRET` | `whsec_placeholder` | billing |
 | `PF_TEST_CONTAINERS` | (empty) | tests |
 | `PF_TEST_LIVE_MINIO` | (empty) | tests |
+| `PF_TILE_BLEND_MARGIN_PX` | `32` | worker/engine |
+| `PF_TILE_OVERLAP_PX` | `64` | worker/engine |
 | `PF_TOS_CURRENT_VERSION` | `v1` | api |
 | `PF_UPLOAD_PART_URL_TTL_SECS` | `600` | storage |
 | `PF_WEB_ORIGIN` | (empty) | api |
