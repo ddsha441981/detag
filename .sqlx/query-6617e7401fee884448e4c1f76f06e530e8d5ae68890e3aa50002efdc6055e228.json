@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT payload FROM job_events\n           WHERE job_id = $1 AND type = 'stage'\n             AND payload ->> 'event' = 'mask_snapshot'\n           ORDER BY at ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "payload",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "job_events",
+            "name": "payload"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6617e7401fee884448e4c1f76f06e530e8d5ae68890e3aa50002efdc6055e228"
+}

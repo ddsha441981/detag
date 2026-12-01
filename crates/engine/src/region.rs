@@ -390,9 +390,10 @@ impl Region {
 pub struct RegionSet {
     /// Schema version — must equal [`REGION_SCHEMA_VERSION`].
     pub schema_version: u32,
-    /// Original-image width in pixels.
+    /// Decoded-image width in pixels (ADR-0085 — detectors see
+    /// post-orientation pixels, so regions are decoded-space).
     pub image_width: u32,
-    /// Original-image height in pixels.
+    /// Decoded-image height in pixels (ADR-0085).
     pub image_height: u32,
     /// The regions, in producer order (P2-015 sorts/merges them).
     /// Empty is valid: `detect_only` with no detections is a real

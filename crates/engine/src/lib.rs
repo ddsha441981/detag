@@ -13,6 +13,7 @@ pub mod icc;
 pub mod inpaint;
 pub mod intake;
 pub mod mask;
+pub mod mask_event;
 pub mod metrics;
 pub mod morphology;
 pub mod nms;
