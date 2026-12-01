@@ -35,3 +35,10 @@ path = "fuzz_targets/rle_codec.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "region_serde"
+path = "fuzz_targets/region_serde.rs"
+test = false
+doc = false
+bench = false
