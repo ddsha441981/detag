@@ -145,11 +145,11 @@
   - **AC:**
     - [x] conversion unit tests green
 
-- [ ] **P2-018** — Mask serialization in events
+- [x] **P2-018** — Mask serialization in events
   - **Type:** feat · **Area:** engine/mask · **Est:** M · **Deps:** P2-017 · **Prio:** P1
   - **Spec:** job_events carry RLE mask snapshots per stage (detect, detect_refine) for UI + debug; size-capped.
   - **AC:**
-    - [ ] size cap enforced
+    - [x] size cap enforced
 
 - [ ] **P2-019** — Mask suite
   - **Type:** test · **Area:** engine/mask · **Est:** M · **Deps:** P2-018 · **Prio:** P1
