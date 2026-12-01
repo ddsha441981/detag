@@ -157,11 +157,11 @@
   - **AC:**
     - [x] properties green
 
-- [ ] **P2-020** — Mask visualizer (dev)
+- [x] **P2-020** — Mask visualizer (dev)
   - **Type:** feat · **Area:** engine/mask · **Est:** S · **Deps:** P2-019 · **Prio:** P1
   - **Spec:** Dev-only CLI overlay of masks on images for triage; used by golden debugging.
   - **AC:**
-    - [ ] overlay renders
+    - [x] overlay renders
 
 - [ ] **P2-021** — Mask fuzzing
   - **Type:** test · **Area:** engine/mask · **Est:** S · **Deps:** P2-020 · **Prio:** P1

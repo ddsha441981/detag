@@ -25,6 +25,7 @@ pub mod rle;
 pub mod spaces;
 pub mod suite;
 pub mod tiles;
+pub mod visualizer;
 
 /// Image formats the engine accepts in v1 (FR-D-07).
 /// Always: png, jpeg, webp. `tiff` joins when the `tiff` cargo
