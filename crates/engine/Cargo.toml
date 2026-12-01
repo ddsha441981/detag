@@ -44,6 +44,10 @@ serde_json.workspace = true
 sha2.workspace = true
 
 # Criterion benches (P0-097): custom harness, one file per stage.
+[[bin]]
+name = "pf-visualize"
+path = "src/bin/visualize.rs"
+
 [[bench]]
 name = "detect"
 harness = false
