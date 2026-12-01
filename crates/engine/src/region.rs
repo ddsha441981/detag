@@ -9,13 +9,13 @@
 //!
 //! # Coordinate space
 //!
-//! All coordinates are ORIGINAL-image pixels, origin top-left, `x`
-//! right, `y` down — the same space the intake reports (`suite.rs`
-//! upright dims). There is no space tag on the types yet: P2-017
-//! adds explicit space types (original / decoded / tile) with `From`
-//! conversions, and these types gain the tag then. Until that ticket
-//! lands, every producer and consumer must treat the numbers as
-//! original-space; nothing in this module converts.
+//! All coordinates are DECODED-image pixels, origin top-left, `x`
+//! right, `y` down — the post-orientation-normalization pixels
+//! (ADR-0085, P2-017): `spaces::Box2<Decoded>` is the typed form
+//! of these bare rects, and `BoundingBox` converts into it with
+//! `From`. Original-space geometry enters the pipeline only
+//! through `Box2<Original>::to_decoded` (user hints, P2-090);
+//! nothing in this module converts on its own.
 //!
 //! # Schema versioning
 //!
@@ -81,7 +81,8 @@ pub const MAX_REGION_DIMENSION: u32 = 8000;
 /// explicitly so the bound survives any future side-cap change.
 pub const MAX_REGION_PIXELS: u64 = 64_000_000;
 
-/// One pixel coordinate in original-image space (origin top-left).
+/// One pixel coordinate in DECODED-image space (origin top-left)
+/// — ADR-0085, the same pin as `BoundingBox` below.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct Point {
@@ -91,7 +92,11 @@ pub struct Point {
     pub y: u32,
 }
 
-/// An axis-aligned bounding box in original-image space.
+/// An axis-aligned bounding box in DECODED-image space
+/// (post-orientation-normalization pixels — ADR-0085): the only
+/// pixels detectors, NMS, and tiles ever see. Original-space
+/// geometry enters the pipeline only through
+/// `spaces::Box2<Original>::to_decoded`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct BoundingBox {

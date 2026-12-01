@@ -73,8 +73,9 @@ pub enum TileError {
     InvalidConfig(String),
 }
 
-/// One tile: an axis-aligned rect in ORIGINAL-image pixels,
-/// origin top-left. A tile never extends past the image edge.
+/// One tile: an axis-aligned rect in DECODED-image pixels
+/// (post-orientation-normalization — ADR-0085), origin top-left.
+/// A tile never extends past the image edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct Tile {
@@ -240,7 +241,7 @@ fn axis_origins(start: u32, len: u32, tile_size: u32, step: u32) -> Vec<u32> {
 /// Plan the tiles covering every bbox of one image.
 ///
 /// * `bboxes` are the P2-015 merged regions' boxes, in
-///   original-image pixels. An empty list plans zero tiles (an
+///   decoded-image pixels (ADR-0085). An empty list plans zero tiles (an
 ///   image with no detections needs no inpainting) — not an error.
 /// * Every tile is `<= tile_size` on each side and inside the
 ///   image; consecutive tiles on one axis overlap by at least
