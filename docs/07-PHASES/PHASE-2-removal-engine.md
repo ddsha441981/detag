@@ -151,11 +151,11 @@
   - **AC:**
     - [x] size cap enforced
 
-- [ ] **P2-019** — Mask suite
+- [x] **P2-019** — Mask suite
   - **Type:** test · **Area:** engine/mask · **Est:** M · **Deps:** P2-018 · **Prio:** P1
   - **Spec:** Property: RLE roundtrip; morphology idempotence; feather invariant (outside-mask untouched); tile coverage completeness.
   - **AC:**
-    - [ ] properties green
+    - [x] properties green
 
 - [ ] **P2-020** — Mask visualizer (dev)
   - **Type:** feat · **Area:** engine/mask · **Est:** S · **Deps:** P2-019 · **Prio:** P1

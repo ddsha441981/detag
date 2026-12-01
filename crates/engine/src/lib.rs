@@ -14,6 +14,7 @@ pub mod inpaint;
 pub mod intake;
 pub mod mask;
 pub mod mask_event;
+pub mod mask_suite;
 pub mod metrics;
 pub mod morphology;
 pub mod nms;
