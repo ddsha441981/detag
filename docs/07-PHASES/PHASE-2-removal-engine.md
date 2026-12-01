@@ -163,11 +163,11 @@
   - **AC:**
     - [x] overlay renders
 
-- [ ] **P2-021** — Mask fuzzing
+- [x] **P2-021** — Mask fuzzing
   - **Type:** test · **Area:** engine/mask · **Est:** S · **Deps:** P2-020 · **Prio:** P1
   - **Spec:** cargo-fuzz targets for RLE decode + region serde; crashes become issues with minimized inputs.
   - **AC:**
-    - [ ] fuzz clean
+    - [x] fuzz clean
 
 - [ ] **P2-022** — Mask ops guide
   - **Type:** docs · **Area:** engine/mask · **Est:** S · **Deps:** P2-021 · **Prio:** P1

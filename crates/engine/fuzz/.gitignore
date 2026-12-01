@@ -7,3 +7,4 @@ coverage
 corpus/*/*
 !corpus/exif_parse/seed-*
 !corpus/rle_codec/seed-*
+!corpus/region_serde/seed-*
