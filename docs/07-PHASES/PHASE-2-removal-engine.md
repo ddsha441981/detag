@@ -139,11 +139,11 @@
   - **AC:**
     - [x] tile coverage == full mask
 
-- [ ] **P2-017** — Coordinate spaces
+- [x] **P2-017** — Coordinate spaces
   - **Type:** feat · **Area:** engine/mask · **Est:** S · **Deps:** P2-016 · **Prio:** P1
   - **Spec:** Explicit space types (original, decoded, tile) with From conversions + clamp helpers; prevents off-by-scale bugs.
   - **AC:**
-    - [ ] conversion unit tests green
+    - [x] conversion unit tests green
 
 - [ ] **P2-018** — Mask serialization in events
   - **Type:** feat · **Area:** engine/mask · **Est:** M · **Deps:** P2-017 · **Prio:** P1

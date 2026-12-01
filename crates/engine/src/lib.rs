@@ -20,6 +20,7 @@ pub mod orientation;
 pub mod region;
 pub mod registry;
 pub mod rle;
+pub mod spaces;
 pub mod suite;
 pub mod tiles;
 
