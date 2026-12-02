@@ -17,6 +17,18 @@
     "prologue_512": {
       "mean_ns": 4307347.927277167,
       "median_ns": 4273965.314102564
+    },
+    "matcher_512": {
+      "mean_ns": 777177605.5,
+      "median_ns": 769592903.0
+    },
+    "matcher_1080p": {
+      "mean_ns": 942492137.9,
+      "median_ns": 934653525.0
+    },
+    "matcher_4k": {
+      "mean_ns": 1026147274.8,
+      "median_ns": 1020765914.5
     }
   },
   "unit": "ns"

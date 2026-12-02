@@ -185,11 +185,11 @@
   - **AC:**
     - [x] checksum enforcement tested
 
-- [ ] **P2-024** — NCC multi-scale matcher
+- [x] **P2-024** — NCC multi-scale matcher
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-023 · **Prio:** P1
   - **Spec:** Normalized cross-correlation over scales (config range), top-k matches, score threshold; pure imageproc; 4K < 2s (bench).
   - **AC:**
-    - [ ] perf budget met
+    - [x] perf budget met
 
 - [ ] **P2-025** — Position priors
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-024 · **Prio:** P1
