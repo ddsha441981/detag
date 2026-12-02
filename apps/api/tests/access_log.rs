@@ -134,6 +134,17 @@ async fn access_event_carries_the_structured_fields() {
     }
 }
 
+/// Elapsed milliseconds carried on an access event line, if present
+/// (`... request completed status=200 elapsed_ms=432 sampled=false`).
+fn elapsed_ms(line: &str) -> Option<u64> {
+    line.split("elapsed_ms=")
+        .nth(1)?
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
 #[tokio::test]
 async fn sampled_success_emits_unsampled_does_not() {
     let buf = install_subscriber();
@@ -142,29 +153,74 @@ async fn sampled_success_emits_unsampled_does_not() {
     // Pick ids whose sampling verdict is known (the hash is
     // deterministic per id), so the test asserts the wiring, not
     // the hash.
-    let mut sampled = String::new();
-    let mut unsampled = String::new();
-    while sampled.is_empty() || unsampled.is_empty() {
-        let id = fresh_id();
-        if should_log(200, fast, &id) {
-            if sampled.is_empty() {
+    //
+    // CI-FAIL-038: under load a request can exceed the 250 ms slow
+    // threshold, and the slow rule then logs it with sampled=false
+    // regardless of the hash verdict (CI #143: elapsed_ms=432 on a
+    // loaded runner). A slow answer explains the outcome, so retry
+    // with fresh ids until the fast path answers; the test asserts
+    // the sampling wiring, not the runner's load.
+    assert!(is_sampled(200, fast), "a fast success is a sampled line");
+    let mut sampled_proven = false;
+    for _ in 0..8 {
+        let mut sampled = String::new();
+        while sampled.is_empty() {
+            let id = fresh_id();
+            if should_log(200, fast, &id) {
                 sampled = id;
             }
-        } else if unsampled.is_empty() {
-            unsampled = id;
+        }
+        send(&app, Method::GET, "/healthz", &sampled).await;
+        let line =
+            event_for(&buf, &sampled).expect("the sampled success must emit the access event");
+        let ms = elapsed_ms(&line)
+            .unwrap_or_else(|| panic!("the access event must carry elapsed_ms: {line}"));
+        if ms <= 250 {
+            assert!(
+                line.contains("sampled=true"),
+                "a sampled success carries sampled=true: {line}"
+            );
+            sampled_proven = true;
+            break;
+        }
+        // Slow rule fired: sampled=false is correct behaviour here,
+        // not a sampling failure — retry with a fresh id.
+    }
+    assert!(
+        sampled_proven,
+        "no fast sampled request in 8 attempts — the runner stayed overloaded"
+    );
+    let mut unsampled_proven = false;
+    for _ in 0..8 {
+        let mut unsampled = String::new();
+        while unsampled.is_empty() {
+            let id = fresh_id();
+            if !should_log(200, fast, &id) {
+                unsampled = id;
+            }
+        }
+        send(&app, Method::GET, "/healthz", &unsampled).await;
+        match event_for(&buf, &unsampled) {
+            None => {
+                unsampled_proven = true;
+                break;
+            }
+            Some(line) => {
+                let ms = elapsed_ms(&line)
+                    .unwrap_or_else(|| panic!("the access event must carry elapsed_ms: {line}"));
+                if ms > 250 {
+                    // Slow rule fired: the event exists because the
+                    // request was slow, not because sampling picked
+                    // it — retry with a fresh id.
+                    continue;
+                }
+                panic!("the unsampled success must emit no access event: {line}");
+            }
         }
     }
-    assert!(is_sampled(200, fast), "a fast success is a sampled line");
-    send(&app, Method::GET, "/healthz", &sampled).await;
-    send(&app, Method::GET, "/healthz", &unsampled).await;
-    let line = event_for(&buf, &sampled).expect("the sampled success must emit the access event");
     assert!(
-        line.contains("sampled=true"),
-        "a sampled success carries sampled=true: {line}"
-    );
-    assert!(
-        event_for(&buf, &unsampled).is_none(),
-        "the unsampled success must emit no access event"
+        unsampled_proven,
+        "no fast unsampled request in 8 attempts — the runner stayed overloaded"
     );
 }
 
