@@ -80,9 +80,34 @@ fn bench_pack_verify(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_matcher(c: &mut Criterion) {
+    // P2-024: the NCC matcher itself, full prod pack against the
+    // clean tier fixtures (worst-case cost: the full sweep runs,
+    // nothing matches so no refine work). The AC is 4K < 2 s.
+    use detag_engine::detect::match_pack;
+    use detag_engine::template_pack::TemplatePack;
+    let pack = TemplatePack::load(&support::repo_root().join("templates").join("prod"))
+        .expect("prod pack loads");
+    let mut group = c.benchmark_group("detect");
+    for (tier, file, _, _) in support::TIERS {
+        let bytes = support::load_fixture(file);
+        group.bench_function(format!("matcher/{tier}"), |b| {
+            b.iter_batched(
+                || support::decode_png(&bytes),
+                |img| {
+                    let rgba = img.to_rgba8();
+                    black_box(match_pack(&rgba, &pack, 3).expect("match runs"));
+                },
+                BatchSize::SmallInput,
+            );
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     name = benches;
     config = support::criterion();
-    targets = bench_detect_prologue, bench_pack_verify
+    targets = bench_detect_prologue, bench_pack_verify, bench_matcher
 );
 criterion_main!(benches);
