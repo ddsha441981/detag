@@ -967,6 +967,13 @@
 - Fix (not yet attempted): make the coarse sweep asymptotically cheaper — the ADR-0088-sketch direction is integral-image NCC (O(1) window sums for the zero-mean terms), or an equivalent kernel rework. NOT dropping scales (the manifest scales are the spec) and NOT raising the AC without an owner decision. After the fix: targeted proof (detect 7/7 + bench) then a FULL `just verify` from scratch (new attempt numbering — the green attempt-4 totals belong to the old kernel and do not carry over).
 - Status: fixed (this commit) — two-stage kernel (ADR-0088 §(10)): subsample ≤128 px + exact re-score of top 64 + exact refine of top 5; bench AC met (matcher/4k 1.026 s, 1080p 0.942 s, 512 0.777 s, BENCH_DONE 10:00:02Z); full `just verify` attempt 4 GREEN 1654 passed, 0 failed, 162 lines (VERIFY4_DONE 17:13:01Z).
 
+### CI-FAIL-039 [bug] CI #149 cargo-deny fails — pin-project-lite 0.2.17 yanked
+- Date: 2026-12-03 · Ticket: (CI fix, owner's report 2026-12-02 ~23:01 IST) · Severity: S1 (cargo-deny red on main; verify/smoke/gitleaks/image-size green, Commits #149 success)
+- Symptom: CI #149 (44932ca, P2-024 merge) — cargo-deny job failed; advisories FAILED with error[yanked] on pin-project-lite v0.2.17 in Cargo.lock; bans/licenses/sources ok. All other CI jobs green.
+- Cause: PROVEN from the local crates.io sparse-index cache (refreshed by cargo update 2026-12-03): pin-project-lite 0.2.12–0.2.18 are ALL yanked; 0.2.19 is the only non-yanked 0.2.x release. Cargo.lock pinned 0.2.17 (transitive via the tokio/futures/hyper chains — no workspace crate depends on it directly). The yank landed after the lock was written, so nothing in the ticket changed it. Local `cargo deny --all-features check` passed before the fix because the local deny/index snapshot predates the yank — CI fetches fresh, so local green ≠ CI green here (same class of gap as CI-FAIL-033).
+- Fix: 72f899b (`fix(repo): CI-FAIL-039 bump pin-project-lite 0.2.17 -> 0.2.19 (NFR-52)`): `cargo update -p pin-project-lite` — Cargo.lock only, 2 lines (version + checksum). Validation: deny green plain AND --all-features; `cargo check -p pin-project-lite` clean; `cargo metadata` resolves; the pre-fix `cargo update --dry-run` had shown 0.2.19 as the highest compatible version.
+- Status: fixed (72f899b) — waits on the next CI run.
+
 ## Closed issues (keep for history; prune to last 50)
 
 ### SCHEMA-DOC-001 [bug] `just test-lint-commits` red — schema-docs drift test hardcoded 20 tables, repo has 22 — FIXED
