@@ -169,11 +169,11 @@
   - **AC:**
     - [x] fuzz clean
 
-- [ ] **P2-022** — Mask ops guide
+- [x] **P2-022** — Mask ops guide
   - **Type:** docs · **Area:** engine/mask · **Est:** S · **Deps:** P2-021 · **Prio:** P1
   - **Spec:** Spaces diagram, RLE format spec, tuning knobs table + calibration link.
   - **AC:**
-    - [ ] guide committed
+    - [x] guide committed
 
 ---
 
