@@ -952,6 +952,14 @@
 - Status: fixed (afa5b5d) — waits on the next CI run (Commits #146). Note: the e2e proof now runs nowhere in CI (ci.yml does not run the scripts discover suite; `just verify` does not run it either) — it runs locally. If the proof is wanted back in CI, it belongs in the verify job where the workspace is already compiled, not in the lint job.
 - Note: runs #143/#144/#145 stay red in history (no rewrite); the next push re-runs the step green.
 
+### CI-FAIL-038 [bug] CI #143 verify fails at Test (JUnit) — `sampled_success_emits_unsampled_does_not` trips on the slow rule under load
+- Date: 2026-12-02 · Ticket: (CI fix, owner's #143 logs) · Severity: S1 (verify red on main; first strike, load-dependent flake)
+- Symptom: CI #143 (91bf0b3, P2-020 merge) — verify job failed ONLY at step Test (JUnit), exit 100. Exactly 1 failure in 138 run: `detag-api::access_log sampled_success_emits_unsampled_does_not` panicked at apps/api/tests/access_log.rs:161:5 — "a sampled success carries sampled=true: ... request completed status=200 elapsed_ms=432 sampled=false". CI #144 (574d5f4) on the next push went SUCCESS; local verifies pass 1621/1621.
+- Cause: PROVEN from the owner's #143 logs ZIP (`logs_126374378721_4_ta93.zip`, `2_verify.txt`): the test picks an id whose hash verdict is "sampled" assuming a fast (~10 ms) request, then asserts the emitted event carries `sampled=true`. Under CI load the real /healthz request took 432 ms — over the 250 ms SLOW_THRESHOLD — so the middleware logged it via the slow rule with `sampled=false` (`is_sampled` is false for slow requests by design). Production is correct; the test's fast-request assumption breaks under load. The unsampled leg has the same hole in reverse (a slow unsampled request would emit via the slow rule and trip the `is_none` assert).
+- Fix: e966c84 (`fix(api): CI-FAIL-038 retry the access-log sampling test past slow requests (NFR-52)`): both legs retry with fresh ids (up to 8 attempts) while the outcome is explained by the slow rule — the sampled leg only asserts `sampled=true` on an event with elapsed_ms ≤ 250, the unsampled leg only fails on an event with elapsed_ms ≤ 250; a new `elapsed_ms` helper parses the field off the event line. Test intent unchanged (sampling wiring, not the runner's load). Validation: fmt clean; access_log suite 3/3 local runs green (4/4 tests each, incl. the fixed test).
+- Status: fixed (e966c84) — waits on the next CI run.
+- Note: first strike; no product code changed.
+
 ## Closed issues (keep for history; prune to last 50)
 
 ### SCHEMA-DOC-001 [bug] `just test-lint-commits` red — schema-docs drift test hardcoded 20 tables, repo has 22 — FIXED
