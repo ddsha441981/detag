@@ -24,6 +24,7 @@ pub mod registry;
 pub mod rle;
 pub mod spaces;
 pub mod suite;
+pub mod template_pack;
 pub mod tiles;
 pub mod visualizer;
 

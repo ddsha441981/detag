@@ -179,11 +179,11 @@
 
 ## E2.3 — Detection: template pack (area: engine/detect)
 
-- [ ] **P2-023** — Template pack format
+- [x] **P2-023** — Template pack format
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** — · **Prio:** P1
   - **Spec:** Pack = dir of {name}.png (RGBA) + manifest.json {name, sha256, scale range, notes}; loader validates checksums; pack version stamped into reports.
   - **AC:**
-    - [ ] checksum enforcement tested
+    - [x] checksum enforcement tested
 
 - [ ] **P2-024** — NCC multi-scale matcher
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-023 · **Prio:** P1
