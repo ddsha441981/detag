@@ -43,6 +43,12 @@ class TestCli(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 2)
 
+    @unittest.skipIf(
+        os.environ.get("DETAG_SKIP_CARGO_E2E") == "1",
+        "CI-FAIL-037: skip the real cargo compile in the Commits workflow — "
+        "the linker dies (SIGBUS) or the step dies mid-compile on the runner; "
+        "the end-to-end proof still runs locally without the env var.",
+    )
     def test_run_once_no_match_passes(self) -> None:
         # A name that matches no test: cargo test runs 0 tests, exit 0.
         # (Also proves the script invokes cargo correctly end to end.)
