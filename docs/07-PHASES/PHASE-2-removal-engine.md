@@ -215,11 +215,11 @@
   - **AC:**
     - [x] upgrade procedure documented
 
-- [ ] **P2-029** — CPU path decision
+- [x] **P2-029** — CPU path decision
   - **Type:** feat · **Area:** engine/detect · **Est:** S · **Deps:** P2-028 · **Prio:** P1
   - **Spec:** Template matching stays CPU-first; rationale documented (NCC is fine on CPU); no GPU ticket here.
   - **AC:**
-    - [ ] decision documented
+    - [x] decision documented
 
 - [ ] **P2-030** — Template golden tests
   - **Type:** test · **Area:** engine/detect · **Est:** M · **Deps:** P2-029 · **Prio:** P1
