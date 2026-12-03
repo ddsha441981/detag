@@ -4,7 +4,9 @@
 //! file) or `pf-calibrate --check` (re-fit from the committed
 //! dataset and fail if the params drift).
 //!
-//! The regenerate run loads the committed prod template pack +
+//! The regenerate run loads the committed prod template pack
+//! (pinned to `PF_TEMPLATE_PACK_VERSION`, P2-028 —
+//! [`TemplatePack::load_pinned`] refuses a mismatched pack) +
 //! the P2-026 detection-eval fixture pack, runs
 //! [`match_pack_with_priors`] (`top_k` 4, default priors) over
 //! all 68 fixtures, labels every returned match (positive iff a
@@ -24,6 +26,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use detag_core::config::Settings;
 use detag_engine::calibration::{
     Calibration, CalibrationData, CalibrationDataset, CalibrationPoint, CalibrationPolicy,
     CALIBRATION_CHECK_TOLERANCE,
@@ -134,7 +137,9 @@ fn run(check: bool) -> Result<String, String> {
     }
 
     let pack_dir = repo_root().join("templates").join("prod");
-    let pack = TemplatePack::load(&pack_dir).map_err(|e| format!("load prod pack: {e}"))?;
+    let settings = Settings::load().map_err(|e| format!("load settings: {e}"))?;
+    let pack = TemplatePack::load_pinned(&pack_dir, settings.template_pack_version)
+        .map_err(|e| format!("load prod pack: {e}"))?;
     let manifest_text = fs::read_to_string(eval_dir().join("manifest.json"))
         .map_err(|e| format!("read eval manifest: {e}"))?;
     let manifest: EvalManifest =

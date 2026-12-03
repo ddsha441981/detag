@@ -209,11 +209,11 @@
   - **AC:**
     - [x] calibration data committed
 
-- [ ] **P2-028** — Template registry versioning
+- [x] **P2-028** — Template registry versioning
   - **Type:** feat · **Area:** engine/detect · **Est:** S · **Deps:** P2-027 · **Prio:** P1
   - **Spec:** Pack version pinned in config; upgrade = ticket with detection eval (P/R on synthetic set) before/after.
   - **AC:**
-    - [ ] upgrade procedure documented
+    - [x] upgrade procedure documented
 
 - [ ] **P2-029** — CPU path decision
   - **Type:** feat · **Area:** engine/detect · **Est:** S · **Deps:** P2-028 · **Prio:** P1
