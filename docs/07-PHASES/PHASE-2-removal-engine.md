@@ -221,11 +221,11 @@
   - **AC:**
     - [x] decision documented
 
-- [ ] **P2-030** — Template golden tests
+- [x] **P2-030** — Template golden tests
   - **Type:** test · **Area:** engine/detect · **Est:** M · **Deps:** P2-029 · **Prio:** P1
   - **Spec:** Per badge fixture: detection box IoU >= 0.8; clean fixtures: zero FP above threshold.
   - **AC:**
-    - [ ] suite green
+    - [x] suite green
 
 - [ ] **P2-031** — Detection perf bench
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-030 · **Prio:** P1
