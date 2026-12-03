@@ -1,0 +1,1143 @@
+{
+  "backgrounds": [
+    "flat-light",
+    "flat-dark",
+    "gradient-h",
+    "noise-blocks"
+  ],
+  "canvas": {
+    "height": 450,
+    "width": 800
+  },
+  "clean": [
+    {
+      "background": "flat-light",
+      "bytes": 2113,
+      "file": "clean-flat-light.png",
+      "name": "clean-flat-light.png",
+      "sha256": "2406895e42c4c6323e1a7cc5ee2cc9ec06e328b4a923b412cc1c2ef2d76da9d8"
+    },
+    {
+      "background": "flat-dark",
+      "bytes": 2113,
+      "file": "clean-flat-dark.png",
+      "name": "clean-flat-dark.png",
+      "sha256": "e2d7a0c30e7adc00a705c9b4b9c0298c201db21795520b8a3c7e256b7c4605df"
+    },
+    {
+      "background": "gradient-h",
+      "bytes": 2146,
+      "file": "clean-gradient-h.png",
+      "name": "clean-gradient-h.png",
+      "sha256": "6c0283f106ee7b25f62ac1ec31d23ca2a1a6942a21b47dc53700c49cf6d81ae4"
+    },
+    {
+      "background": "noise-blocks",
+      "bytes": 9201,
+      "file": "clean-noise-blocks.png",
+      "name": "clean-noise-blocks.png",
+      "sha256": "39752dec864d58e9c86ef0808a0b59c6e76f2d510a61a3ba863cabce43b3216e"
+    }
+  ],
+  "detector_id": "template-pack-prod-1",
+  "fixtures": [
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 312,
+        "y": 322
+      },
+      "bytes": 6430,
+      "file": "badge-ai-generated-flat-light-corner.png",
+      "kind": "badge",
+      "name": "badge-ai-generated-flat-light-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "a5dcc625cc82f6a019dce0d51abaf10185c5aae5984b46413a74ca750c218156",
+      "template": "badge-ai-generated"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 160,
+        "y": 165
+      },
+      "bytes": 6433,
+      "file": "badge-ai-generated-flat-light-centre.png",
+      "kind": "badge",
+      "name": "badge-ai-generated-flat-light-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "f36e0ddbf140692676ba717ef1b592f73478f01f97aa2ec5e1048faa24790a00",
+      "template": "badge-ai-generated"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 312,
+        "y": 322
+      },
+      "bytes": 7689,
+      "file": "badge-made-with-ai-flat-light-corner.png",
+      "kind": "badge",
+      "name": "badge-made-with-ai-flat-light-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "d69b05c8010aea64a3bb61d83ca1f66dc388f1a3ac90b76802d835831dbe8b1d",
+      "template": "badge-made-with-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 160,
+        "y": 165
+      },
+      "bytes": 7684,
+      "file": "badge-made-with-ai-flat-light-centre.png",
+      "kind": "badge",
+      "name": "badge-made-with-ai-flat-light-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "e9769c2c4c19a3d91a9db103f8bedf42eea33fb31908eb808f79392c6437b519",
+      "template": "badge-made-with-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 120,
+        "w": 160,
+        "x": 632,
+        "y": 322
+      },
+      "bytes": 3609,
+      "file": "badge-ai-flat-light-corner.png",
+      "kind": "badge",
+      "name": "badge-ai-flat-light-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "40373f7728f53d01dae7405ed4525b6b3bc3b7dfbdabf1989c33b41c8fc900ed",
+      "template": "badge-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 120,
+        "w": 160,
+        "x": 320,
+        "y": 165
+      },
+      "bytes": 3606,
+      "file": "badge-ai-flat-light-centre.png",
+      "kind": "badge",
+      "name": "badge-ai-flat-light-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "21eb933f5861650281ada6f064886b4a1e7adaa907378e64440d52bc1b10fefa",
+      "template": "badge-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 120,
+        "w": 200,
+        "x": 592,
+        "y": 322
+      },
+      "bytes": 3834,
+      "file": "badge-sparkle-ai-flat-light-corner.png",
+      "kind": "badge",
+      "name": "badge-sparkle-ai-flat-light-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "f8257b442a5d8b529be903b250205ed3aa96160568d6e81293c94387b518af9e",
+      "template": "badge-sparkle-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 120,
+        "w": 200,
+        "x": 300,
+        "y": 165
+      },
+      "bytes": 3850,
+      "file": "badge-sparkle-ai-flat-light-centre.png",
+      "kind": "badge",
+      "name": "badge-sparkle-ai-flat-light-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "ec5c2acb050593e2a7af58fd09ddd9725c6694619ca64ee4cdb40a5f2e54f7e2",
+      "template": "badge-sparkle-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 5941,
+      "file": "text-ai-generated-flat-light-corner.png",
+      "kind": "text",
+      "name": "text-ai-generated-flat-light-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "7ec2780a5d27668bc42f6fb0a9728bb26bda1c1cc60c19221aa779efc1a2dbc8",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 5934,
+      "file": "text-ai-generated-flat-light-centre.png",
+      "kind": "text",
+      "name": "text-ai-generated-flat-light-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "4f0b6f7366f05d49be9221b87099a88bd5a98946bfd7d7cb38f334da7890de90",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 8395,
+      "file": "text-made-with-ai-flat-light-corner.png",
+      "kind": "text",
+      "name": "text-made-with-ai-flat-light-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "3991210b8e65d0abb7632ff7cc3799bbeaa6ca0c25f08d8ba9623a5313894a28",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 8389,
+      "file": "text-made-with-ai-flat-light-centre.png",
+      "kind": "text",
+      "name": "text-made-with-ai-flat-light-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "28f3cd1b29774f50273095d1e0ab53091f48cc5fc5484ff93bce36646878cc88",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 72,
+        "y": 362
+      },
+      "bytes": 6912,
+      "file": "text-generated-with-ai-flat-light-corner.png",
+      "kind": "text",
+      "name": "text-generated-with-ai-flat-light-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "3ef3ca2c2e6a84fd71bd11d96516b9ae913fef2526a1f0a2f429d9d53b64fa44",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 40,
+        "y": 185
+      },
+      "bytes": 6903,
+      "file": "text-generated-with-ai-flat-light-centre.png",
+      "kind": "text",
+      "name": "text-generated-with-ai-flat-light-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "33fdbcea6ea936e0775e0ad9cad229a7a43d2a4480c450eb28ee3ad039fdf175",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 632,
+        "y": 362
+      },
+      "bytes": 3074,
+      "file": "text-ai-flat-light-corner.png",
+      "kind": "text",
+      "name": "text-ai-flat-light-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "8014f1383964d0ca8daa9604eaace05e3bba5248fbd7bacac3498208b21abf39",
+      "template": "text-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 320,
+        "y": 185
+      },
+      "bytes": 3080,
+      "file": "text-ai-flat-light-centre.png",
+      "kind": "text",
+      "name": "text-ai-flat-light-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "dce5f6af919f148b50f664807985756483af502efdf5989ca6efe084e04691d1",
+      "template": "text-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 312,
+        "y": 322
+      },
+      "bytes": 6443,
+      "file": "badge-ai-generated-flat-dark-corner.png",
+      "kind": "badge",
+      "name": "badge-ai-generated-flat-dark-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "974c6dc3a47269645a2caeb49d282cf7049a1fc4dd48368c266283c0d1ed3aad",
+      "template": "badge-ai-generated"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 160,
+        "y": 165
+      },
+      "bytes": 6449,
+      "file": "badge-ai-generated-flat-dark-centre.png",
+      "kind": "badge",
+      "name": "badge-ai-generated-flat-dark-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "a6dd349198d8a5a0feda5e6825e2e8239e9ba1f5c6c7846dd7aea3a7a36b1287",
+      "template": "badge-ai-generated"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 312,
+        "y": 322
+      },
+      "bytes": 7692,
+      "file": "badge-made-with-ai-flat-dark-corner.png",
+      "kind": "badge",
+      "name": "badge-made-with-ai-flat-dark-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "57879f97985189d659deb3f0362f7ab6ba3d5288a1a7c85bc7c6a5555a551577",
+      "template": "badge-made-with-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 160,
+        "y": 165
+      },
+      "bytes": 7685,
+      "file": "badge-made-with-ai-flat-dark-centre.png",
+      "kind": "badge",
+      "name": "badge-made-with-ai-flat-dark-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "7e52335e04c8d48ce06bc4ee4ab29c8a46d2a7476500bb92da401f7eb153cc93",
+      "template": "badge-made-with-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 120,
+        "w": 160,
+        "x": 632,
+        "y": 322
+      },
+      "bytes": 3592,
+      "file": "badge-ai-flat-dark-corner.png",
+      "kind": "badge",
+      "name": "badge-ai-flat-dark-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "d28a7ac3a47758d07e059c9149b1f36fe8a7a6c3cd2dc19394dd7f2fe197c7c8",
+      "template": "badge-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 120,
+        "w": 160,
+        "x": 320,
+        "y": 165
+      },
+      "bytes": 3591,
+      "file": "badge-ai-flat-dark-centre.png",
+      "kind": "badge",
+      "name": "badge-ai-flat-dark-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "caa334da4165d132c8251b41ded35184ad4a01c0162d13f3440149c71a52e005",
+      "template": "badge-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 120,
+        "w": 200,
+        "x": 592,
+        "y": 322
+      },
+      "bytes": 3847,
+      "file": "badge-sparkle-ai-flat-dark-corner.png",
+      "kind": "badge",
+      "name": "badge-sparkle-ai-flat-dark-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "d5ee74f280370f26d3eaf6a36c85e277a250ee17435c3bba6fa8599d9c9c99c8",
+      "template": "badge-sparkle-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 120,
+        "w": 200,
+        "x": 300,
+        "y": 165
+      },
+      "bytes": 3866,
+      "file": "badge-sparkle-ai-flat-dark-centre.png",
+      "kind": "badge",
+      "name": "badge-sparkle-ai-flat-dark-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "d168dc14d3c90ca3d11c194356a1114ea2de37e9ee8c20dd5fd586b6b84c63dd",
+      "template": "badge-sparkle-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 7130,
+      "file": "text-ai-generated-flat-dark-corner.png",
+      "kind": "text",
+      "name": "text-ai-generated-flat-dark-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "dc42a08c2fc96d3ed73c8bf3c6ab3dd63b381b323e2369c53f6e14605d658ce1",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 7130,
+      "file": "text-ai-generated-flat-dark-centre.png",
+      "kind": "text",
+      "name": "text-ai-generated-flat-dark-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "74cbe6040347929619abe0bb4c04bfb42f0df224179c234060f8125c9e2ea768",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 6363,
+      "file": "text-made-with-ai-flat-dark-corner.png",
+      "kind": "text",
+      "name": "text-made-with-ai-flat-dark-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "d89526eef57751ca0ecd099183f9e676461351dc8bbaed869bef4b17b05cee0a",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 6369,
+      "file": "text-made-with-ai-flat-dark-centre.png",
+      "kind": "text",
+      "name": "text-made-with-ai-flat-dark-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "851a7a15258fdc7374f080a9ed59f5119425e9ccdbe6b5100a688c2cac44951b",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 72,
+        "y": 362
+      },
+      "bytes": 8494,
+      "file": "text-generated-with-ai-flat-dark-corner.png",
+      "kind": "text",
+      "name": "text-generated-with-ai-flat-dark-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "bfe4fcf50440d9cfa43727abaa47edfd8ae54406cb750e461f8ce7f82aa76aee",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 40,
+        "y": 185
+      },
+      "bytes": 8482,
+      "file": "text-generated-with-ai-flat-dark-centre.png",
+      "kind": "text",
+      "name": "text-generated-with-ai-flat-dark-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "091a72176764921d212a9c2b9f75be9c2a9238afe8dd9f5faedd3eb580e09d34",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 632,
+        "y": 362
+      },
+      "bytes": 3377,
+      "file": "text-ai-flat-dark-corner.png",
+      "kind": "text",
+      "name": "text-ai-flat-dark-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "ebd510084753fe9ffaae4304518bb0edddbc6a97355ae761079ce939cc543b0d",
+      "template": "text-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 320,
+        "y": 185
+      },
+      "bytes": 3368,
+      "file": "text-ai-flat-dark-centre.png",
+      "kind": "text",
+      "name": "text-ai-flat-dark-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "6c1d208184d8ac8deec7fe6cb1b1432f786f657752f30fb887043f64d31a9075",
+      "template": "text-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 312,
+        "y": 322
+      },
+      "bytes": 7525,
+      "file": "badge-ai-generated-gradient-h-corner.png",
+      "kind": "badge",
+      "name": "badge-ai-generated-gradient-h-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "f201c1fc64ea0fd4b286a61a11724f22dab0dddf3a8eaea2d7bc3a0210997c88",
+      "template": "badge-ai-generated"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 160,
+        "y": 165
+      },
+      "bytes": 7533,
+      "file": "badge-ai-generated-gradient-h-centre.png",
+      "kind": "badge",
+      "name": "badge-ai-generated-gradient-h-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "211e1543f3e594c00b088bb7527a81c0a809dfb8df12604d1358853a9337c2ad",
+      "template": "badge-ai-generated"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 312,
+        "y": 322
+      },
+      "bytes": 7981,
+      "file": "badge-made-with-ai-gradient-h-corner.png",
+      "kind": "badge",
+      "name": "badge-made-with-ai-gradient-h-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "bb130922f58bdc27530023025211cd9d9696477a9c5c4ed06eabc2cbfbd58e0a",
+      "template": "badge-made-with-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 160,
+        "y": 165
+      },
+      "bytes": 8005,
+      "file": "badge-made-with-ai-gradient-h-centre.png",
+      "kind": "badge",
+      "name": "badge-made-with-ai-gradient-h-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "26166847f666b4d6d366541b48f6365695289ca32401ab6b3c1d47a6761be73b",
+      "template": "badge-made-with-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 120,
+        "w": 160,
+        "x": 632,
+        "y": 322
+      },
+      "bytes": 3811,
+      "file": "badge-ai-gradient-h-corner.png",
+      "kind": "badge",
+      "name": "badge-ai-gradient-h-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "187a21f37904081090530837943b9b977e53c56ba1aa829553f82d0eec62a5d4",
+      "template": "badge-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 120,
+        "w": 160,
+        "x": 320,
+        "y": 165
+      },
+      "bytes": 3799,
+      "file": "badge-ai-gradient-h-centre.png",
+      "kind": "badge",
+      "name": "badge-ai-gradient-h-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "610f3b6af4cd9411ecfdf5a0c99b8834008f69d9212c01233ce7fc0bd0707adf",
+      "template": "badge-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 120,
+        "w": 200,
+        "x": 592,
+        "y": 322
+      },
+      "bytes": 4132,
+      "file": "badge-sparkle-ai-gradient-h-corner.png",
+      "kind": "badge",
+      "name": "badge-sparkle-ai-gradient-h-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "eae39106c52bdee8015a5abde9101186e4f67757950e2732551353b388212a1a",
+      "template": "badge-sparkle-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 120,
+        "w": 200,
+        "x": 300,
+        "y": 165
+      },
+      "bytes": 4092,
+      "file": "badge-sparkle-ai-gradient-h-centre.png",
+      "kind": "badge",
+      "name": "badge-sparkle-ai-gradient-h-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "f72c38ea6c1b7f33ab9eb13e4df45172316d2d8f1aaef9353c21204d847ea158",
+      "template": "badge-sparkle-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 7647,
+      "file": "text-ai-generated-gradient-h-corner.png",
+      "kind": "text",
+      "name": "text-ai-generated-gradient-h-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "7457a5a857a25ef1ea65eae14cdb883a954de855499a937ce7d14e3ca0c8ed1c",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 7839,
+      "file": "text-ai-generated-gradient-h-centre.png",
+      "kind": "text",
+      "name": "text-ai-generated-gradient-h-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "ebe430cd6cdc5fe367f309ae51bf7d8ef78d17a39b479a52691e7f4dc7efc846",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 8112,
+      "file": "text-made-with-ai-gradient-h-corner.png",
+      "kind": "text",
+      "name": "text-made-with-ai-gradient-h-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "ffbe9a8522a004a9975448e09c93d4d043d3d5bb61335926464c7ecc8da78ac1",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 7915,
+      "file": "text-made-with-ai-gradient-h-centre.png",
+      "kind": "text",
+      "name": "text-made-with-ai-gradient-h-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "68c4cf057d641fe4d10c57a3f3d533e215eb0a12427a1de9bbbc3dbdee098e85",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 72,
+        "y": 362
+      },
+      "bytes": 9600,
+      "file": "text-generated-with-ai-gradient-h-corner.png",
+      "kind": "text",
+      "name": "text-generated-with-ai-gradient-h-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "2d699624e2b9b628c6cc608e566a5d6ab600468d12d51ee6ef4eecbd829e6381",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 40,
+        "y": 185
+      },
+      "bytes": 9723,
+      "file": "text-generated-with-ai-gradient-h-centre.png",
+      "kind": "text",
+      "name": "text-generated-with-ai-gradient-h-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "10035f42d92166ab3ca577bddc42a138c9b4096d4b88a292977436034fd58f3b",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 632,
+        "y": 362
+      },
+      "bytes": 3191,
+      "file": "text-ai-gradient-h-corner.png",
+      "kind": "text",
+      "name": "text-ai-gradient-h-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "98fe0d5a69c380d868c621edaa191c3170e014de17a9fcbfeec2386d03910d1a",
+      "template": "text-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 320,
+        "y": 185
+      },
+      "bytes": 3384,
+      "file": "text-ai-gradient-h-centre.png",
+      "kind": "text",
+      "name": "text-ai-gradient-h-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "4f6dfc45cfb754956469be6c83dc40a219367565bc9ee5ab4908d586eaa1d5ef",
+      "template": "text-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 312,
+        "y": 322
+      },
+      "bytes": 14553,
+      "file": "badge-ai-generated-noise-blocks-corner.png",
+      "kind": "badge",
+      "name": "badge-ai-generated-noise-blocks-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "47da71795026da74726da692e56f71c15c7ee22743b6aa0fc10cc506ced1c37f",
+      "template": "badge-ai-generated"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 160,
+        "y": 165
+      },
+      "bytes": 14141,
+      "file": "badge-ai-generated-noise-blocks-centre.png",
+      "kind": "badge",
+      "name": "badge-ai-generated-noise-blocks-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "f3aea7fa8e8217f646689e7f4c613e78b9680e0aa145f57ba04f997d672eb016",
+      "template": "badge-ai-generated"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 312,
+        "y": 322
+      },
+      "bytes": 15126,
+      "file": "badge-made-with-ai-noise-blocks-corner.png",
+      "kind": "badge",
+      "name": "badge-made-with-ai-noise-blocks-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "7b31e75bdc444443182d5239984a23f86688e409d7373c32e16c301f3e9826c3",
+      "template": "badge-made-with-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 120,
+        "w": 480,
+        "x": 160,
+        "y": 165
+      },
+      "bytes": 14888,
+      "file": "badge-made-with-ai-noise-blocks-centre.png",
+      "kind": "badge",
+      "name": "badge-made-with-ai-noise-blocks-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "7d0ceeec59d6ac47963cbce1d5c1d9b4514abbbb5404d11a31d3ef968775e05c",
+      "template": "badge-made-with-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 120,
+        "w": 160,
+        "x": 632,
+        "y": 322
+      },
+      "bytes": 10980,
+      "file": "badge-ai-noise-blocks-corner.png",
+      "kind": "badge",
+      "name": "badge-ai-noise-blocks-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "d31eb65c7a7792f71495be5b03b2251ab40bc5324dbc81c16209182fa13196db",
+      "template": "badge-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 120,
+        "w": 160,
+        "x": 320,
+        "y": 165
+      },
+      "bytes": 10854,
+      "file": "badge-ai-noise-blocks-centre.png",
+      "kind": "badge",
+      "name": "badge-ai-noise-blocks-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "6558c6d55f89a9e4563db58448bae1ca3a6d0d7affe0649c2ee7c8fe2792ae38",
+      "template": "badge-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 120,
+        "w": 200,
+        "x": 592,
+        "y": 322
+      },
+      "bytes": 11282,
+      "file": "badge-sparkle-ai-noise-blocks-corner.png",
+      "kind": "badge",
+      "name": "badge-sparkle-ai-noise-blocks-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "7d9c9b500b1898e0c6ef345739115f9c10c0672bd5f795725c9d6d6b90bbd955",
+      "template": "badge-sparkle-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 120,
+        "w": 200,
+        "x": 300,
+        "y": 165
+      },
+      "bytes": 11237,
+      "file": "badge-sparkle-ai-noise-blocks-centre.png",
+      "kind": "badge",
+      "name": "badge-sparkle-ai-noise-blocks-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "6564b24e3beffcf32819b35ec65f9d995fd7ea4f9b5d7682aee776cb13c80db9",
+      "template": "badge-sparkle-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 15114,
+      "file": "text-ai-generated-noise-blocks-corner.png",
+      "kind": "text",
+      "name": "text-ai-generated-noise-blocks-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "8b2b5731fe6904cbd7adf5f6af7c0f2cba1fdd80f2f957ec25425b0c87bde945",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 15163,
+      "file": "text-ai-generated-noise-blocks-centre.png",
+      "kind": "text",
+      "name": "text-ai-generated-noise-blocks-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "4217fb4e2db701ab91a9a74eedafd40cd8522556c0d5532cf1e497641dc278f5",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 15612,
+      "file": "text-made-with-ai-noise-blocks-corner.png",
+      "kind": "text",
+      "name": "text-made-with-ai-noise-blocks-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "c5a53257a615a5e7d65718f7f9ee9f7e4286c8b43708447c5069bf83d0487804",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 15555,
+      "file": "text-made-with-ai-noise-blocks-centre.png",
+      "kind": "text",
+      "name": "text-made-with-ai-noise-blocks-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "cd06c5479d140c9585a335a953a32753c014f9c95a9b317f700bbc1e4a702f03",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 72,
+        "y": 362
+      },
+      "bytes": 17074,
+      "file": "text-generated-with-ai-noise-blocks-corner.png",
+      "kind": "text",
+      "name": "text-generated-with-ai-noise-blocks-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "845e2addb9fef2b131a42ec2d265300db46abdf7611857098a415610c4cf09b4",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 40,
+        "y": 185
+      },
+      "bytes": 16942,
+      "file": "text-generated-with-ai-noise-blocks-centre.png",
+      "kind": "text",
+      "name": "text-generated-with-ai-noise-blocks-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "05e7a99b9ab5d053c39d794bedf6662ec3b1a4769e2d4d93860732f360b25759",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 632,
+        "y": 362
+      },
+      "bytes": 10670,
+      "file": "text-ai-noise-blocks-corner.png",
+      "kind": "text",
+      "name": "text-ai-noise-blocks-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "08dab8f9f32c10424b6fd8d8eca2e8e202c2a1e0036fe6d4670523bb381b248c",
+      "template": "text-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 320,
+        "y": 185
+      },
+      "bytes": 10644,
+      "file": "text-ai-noise-blocks-centre.png",
+      "kind": "text",
+      "name": "text-ai-noise-blocks-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "4fd007a25d7782448d6ee9d67d6bb4796c586a91aa5e699149fa385070b65e44",
+      "template": "text-ai"
+    }
+  ],
+  "generator": "scripts/eval_fixtures_gen.py",
+  "generator_version": 1,
+  "pack": "prod",
+  "pack_version": 1,
+  "placements": [
+    "corner",
+    "centre"
+  ],
+  "scale": 1.0,
+  "source": "synthesized"
+}

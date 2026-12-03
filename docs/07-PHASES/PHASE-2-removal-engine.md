@@ -197,11 +197,11 @@
   - **AC:**
     - [x] ablation recorded
 
-- [ ] **P2-026** — Badge template synthesis
+- [x] **P2-026** — Badge template synthesis
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-025 · **Prio:** P1
   - **Spec:** Tool renders known-style badge texts/shapes over varied backgrounds into a pack with sha table; clearly synthetic; no scraped assets.
   - **AC:**
-    - [ ] pack generated + committed
+    - [x] pack generated + committed
 
 - [ ] **P2-027** — Confidence calibration
   - **Type:** feat · **Area:** engine/detect · **Est:** S · **Deps:** P2-026 · **Prio:** P1

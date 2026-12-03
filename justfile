@@ -243,6 +243,19 @@ templates-gen:
 templates-check:
     python3 scripts/templates_gen.py --check
 
+# Generate the detection-eval fixture pack (P2-026): the committed prod
+# pack's 8 templates composited over 4 synthetic backgrounds at 2
+# placements (64 marked) + 4 clean controls, with ground-truth boxes
+# and a sha manifest. Needs Pillow (see the fixtures README).
+eval-fixtures-gen:
+    python3 scripts/eval_fixtures_gen.py
+
+# Fail if committed eval fixtures drift from the generator (P2-026; CI
+# runs this). Regenerates to temp and compares fixture bytes + manifest
+# sha256/bytes/box fields + the fixture set.
+eval-fixtures-check:
+    python3 scripts/eval_fixtures_gen.py --check
+
 # Regenerate the committed OpenAPI document from code (P0-067).
 # The spec is generated, never hand-edited: `just openapi-check`
 # (CI) fails when this file drifts from the code.
