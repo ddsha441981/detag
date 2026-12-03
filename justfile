@@ -253,6 +253,18 @@ eval-fixtures-gen:
 eval-fixtures-check:
     python3 scripts/eval_fixtures_gen.py --check
 
+# Regenerate the committed calibration data (P2-027): runs the matcher
+# over the P2-026 eval fixtures, fits the logistic calibration, writes
+# crates/engine/tests/fixtures/detect-eval/calibration.json.
+calibrate:
+    cargo run -q -p detag-engine --bin pf-calibrate
+
+# Fail if the committed calibration data drifts from a re-fit (P2-027; CI
+# runs this). Re-fits from the committed dataset (pure math, no matcher
+# run) and compares params within 1e-6.
+calibrate-check:
+    cargo run -q -p detag-engine --bin pf-calibrate -- --check
+
 # Regenerate the committed OpenAPI document from code (P0-067).
 # The spec is generated, never hand-edited: `just openapi-check`
 # (CI) fails when this file drifts from the code.

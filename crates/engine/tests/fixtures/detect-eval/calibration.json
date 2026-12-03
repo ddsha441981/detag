@@ -1,0 +1,329 @@
+{
+  "generator": "pf-calibrate",
+  "generator_version": 1,
+  "source": "synthesized",
+  "pack": "prod",
+  "pack_version": 1,
+  "detector_id": "template-pack-prod-1",
+  "kind": "all",
+  "matcher": "match_pack_with_priors",
+  "top_k": 4,
+  "priors": "default",
+  "calibration": {
+    "slope": 31.320045,
+    "intercept": -29.368359
+  },
+  "policy": {
+    "accept": 0.5
+  },
+  "dataset": {
+    "points": [
+      {
+        "fixture": "badge-ai-generated-flat-light-corner.png",
+        "template": "badge-ai-generated",
+        "score": 0.9913125,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-ai-generated-flat-light-centre.png",
+        "template": "badge-ai-generated",
+        "score": 0.9913125,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-made-with-ai-flat-light-corner.png",
+        "template": "badge-made-with-ai",
+        "score": 1.0,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-made-with-ai-flat-light-centre.png",
+        "template": "badge-made-with-ai",
+        "score": 1.0,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-ai-flat-light-corner.png",
+        "template": "badge-ai",
+        "score": 0.99280083,
+        "prior_boost": 0.05,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-ai-flat-light-centre.png",
+        "template": "badge-ai",
+        "score": 0.99280083,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-sparkle-ai-flat-light-corner.png",
+        "template": "badge-sparkle-ai",
+        "score": 0.99694216,
+        "prior_boost": 0.05,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-sparkle-ai-flat-light-centre.png",
+        "template": "badge-sparkle-ai",
+        "score": 0.99694216,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "text-generated-with-ai-flat-light-corner.png",
+        "template": "text-ai",
+        "score": 0.88560826,
+        "prior_boost": 0.05,
+        "label": false,
+        "iou": null
+      },
+      {
+        "fixture": "text-generated-with-ai-flat-light-centre.png",
+        "template": "text-ai",
+        "score": 0.88560826,
+        "prior_boost": 0.0,
+        "label": false,
+        "iou": null
+      },
+      {
+        "fixture": "badge-ai-generated-flat-dark-corner.png",
+        "template": "badge-ai-generated",
+        "score": 1.0,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-ai-generated-flat-dark-centre.png",
+        "template": "badge-ai-generated",
+        "score": 1.0,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-made-with-ai-flat-dark-corner.png",
+        "template": "badge-made-with-ai",
+        "score": 0.9992316,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-made-with-ai-flat-dark-centre.png",
+        "template": "badge-made-with-ai",
+        "score": 0.9992316,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-ai-flat-dark-corner.png",
+        "template": "badge-ai",
+        "score": 0.99691814,
+        "prior_boost": 0.05,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-ai-flat-dark-centre.png",
+        "template": "badge-ai",
+        "score": 0.99691814,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-sparkle-ai-flat-dark-corner.png",
+        "template": "badge-sparkle-ai",
+        "score": 0.99823433,
+        "prior_boost": 0.05,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-sparkle-ai-flat-dark-centre.png",
+        "template": "badge-sparkle-ai",
+        "score": 0.99823433,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "text-generated-with-ai-flat-dark-corner.png",
+        "template": "text-ai",
+        "score": 0.8841069,
+        "prior_boost": 0.05,
+        "label": false,
+        "iou": null
+      },
+      {
+        "fixture": "text-generated-with-ai-flat-dark-centre.png",
+        "template": "text-ai",
+        "score": 0.8841069,
+        "prior_boost": 0.0,
+        "label": false,
+        "iou": null
+      },
+      {
+        "fixture": "badge-ai-generated-gradient-h-corner.png",
+        "template": "badge-ai-generated",
+        "score": 0.9981483,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-ai-generated-gradient-h-centre.png",
+        "template": "badge-ai-generated",
+        "score": 0.99977493,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-made-with-ai-gradient-h-corner.png",
+        "template": "badge-made-with-ai",
+        "score": 0.99024296,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-made-with-ai-gradient-h-centre.png",
+        "template": "badge-made-with-ai",
+        "score": 0.9908675,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-ai-gradient-h-corner.png",
+        "template": "badge-ai",
+        "score": 0.9960496,
+        "prior_boost": 0.05,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-ai-gradient-h-centre.png",
+        "template": "badge-ai",
+        "score": 0.99733716,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-sparkle-ai-gradient-h-corner.png",
+        "template": "badge-sparkle-ai",
+        "score": 0.99811983,
+        "prior_boost": 0.05,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-sparkle-ai-gradient-h-centre.png",
+        "template": "badge-sparkle-ai",
+        "score": 0.9982149,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "text-generated-with-ai-gradient-h-corner.png",
+        "template": "text-ai",
+        "score": 0.8772906,
+        "prior_boost": 0.05,
+        "label": false,
+        "iou": null
+      },
+      {
+        "fixture": "text-generated-with-ai-gradient-h-centre.png",
+        "template": "text-ai",
+        "score": 0.8782456,
+        "prior_boost": 0.0,
+        "label": false,
+        "iou": null
+      },
+      {
+        "fixture": "badge-ai-generated-noise-blocks-corner.png",
+        "template": "badge-ai-generated",
+        "score": 0.99227256,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-ai-generated-noise-blocks-centre.png",
+        "template": "badge-ai-generated",
+        "score": 0.9885061,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-made-with-ai-noise-blocks-corner.png",
+        "template": "badge-made-with-ai",
+        "score": 0.97588027,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-made-with-ai-noise-blocks-centre.png",
+        "template": "badge-made-with-ai",
+        "score": 0.970989,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-ai-noise-blocks-corner.png",
+        "template": "badge-ai",
+        "score": 0.98073274,
+        "prior_boost": 0.05,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-ai-noise-blocks-centre.png",
+        "template": "badge-ai",
+        "score": 0.9792804,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-sparkle-ai-noise-blocks-corner.png",
+        "template": "badge-sparkle-ai",
+        "score": 0.99092495,
+        "prior_boost": 0.05,
+        "label": true,
+        "iou": 1.0
+      },
+      {
+        "fixture": "badge-sparkle-ai-noise-blocks-centre.png",
+        "template": "badge-sparkle-ai",
+        "score": 0.9890321,
+        "prior_boost": 0.0,
+        "label": true,
+        "iou": 1.0
+      }
+    ],
+    "positive_count": 32,
+    "negative_count": 6
+  }
+}
