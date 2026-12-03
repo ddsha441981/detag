@@ -48,6 +48,10 @@ sha2.workspace = true
 name = "pf-visualize"
 path = "src/bin/visualize.rs"
 
+[[bin]]
+name = "pf-calibrate"
+path = "src/bin/calibrate.rs"
+
 [[bench]]
 name = "detect"
 harness = false

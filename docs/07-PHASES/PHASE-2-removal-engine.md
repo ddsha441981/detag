@@ -203,11 +203,11 @@
   - **AC:**
     - [x] pack generated + committed
 
-- [ ] **P2-027** — Confidence calibration
+- [x] **P2-027** — Confidence calibration
   - **Type:** feat · **Area:** engine/detect · **Est:** S · **Deps:** P2-026 · **Prio:** P1
   - **Spec:** Score to calibrated confidence (logistic fit on synthetic eval set); threshold policy; reports include raw + calibrated.
   - **AC:**
-    - [ ] calibration data committed
+    - [x] calibration data committed
 
 - [ ] **P2-028** — Template registry versioning
   - **Type:** feat · **Area:** engine/detect · **Est:** S · **Deps:** P2-027 · **Prio:** P1
