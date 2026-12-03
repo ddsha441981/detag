@@ -191,11 +191,11 @@
   - **AC:**
     - [x] perf budget met
 
-- [ ] **P2-025** — Position priors
+- [x] **P2-025** — Position priors
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-024 · **Prio:** P1
   - **Spec:** Corner/bottom-band priors (config) boost likely zones; rationale documented; ablation note in ADR.
   - **AC:**
-    - [ ] ablation recorded
+    - [x] ablation recorded
 
 - [ ] **P2-026** — Badge template synthesis
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-025 · **Prio:** P1

@@ -43,6 +43,20 @@
 //! * No caller yet (position priors P2-025, golden tests P2-030,
 //!   pipeline Phase 3) — library function + tests + bench, the
 //!   P2-003–P2-021 parse-only precedent.
+//!
+//! Position priors (P2-025, ADR-0089): [`PositionPriors`] boosts
+//! matches whose box centre falls in a likely zone — the four
+//! corners or the bottom band — by an additive [`PositionPriors::boost`]
+//! on the final score. The boost applies AFTER refine, at the
+//! threshold check only: the coarse gate (`threshold - 0.10`) is
+//! already looser than any boost, so a match the boost would rescue
+//! already passes the coarse sweep, and the sweep cost (the 4K
+//! < 2 s AC) is untouched. [`match_pack`] matches with priors
+//! disabled (today's behaviour); [`match_pack_with_priors`] takes
+//! explicit priors. The raw NCC score is always preserved on the
+//! match ([`Match::score`]); the boost rides separately
+//! ([`Match::prior_boost`]) so a boosted score is never mistaken
+//! for a measured one.
 
 use crate::spaces::{Box2, Decoded, Scale, Scaled};
 use crate::template_pack::{Template, TemplateKind, TemplatePack};
@@ -79,6 +93,28 @@ const SAMPLE_TARGET: usize = 128;
 /// (downscale filtering moves scores a little).
 const COARSE_GATE_MARGIN: f32 = 0.10;
 
+/// Default corner-zone size: each corner zone spans this fraction
+/// of the image width and height (ADR-0089).
+const DEFAULT_CORNER_FRACTION: f32 = 0.25;
+
+/// Default bottom-band height: the bottom band spans this fraction
+/// of the image height, full width (ADR-0089).
+const DEFAULT_BOTTOM_BAND_FRACTION: f32 = 0.15;
+
+/// Default prior boost: additive score bonus for a match whose box
+/// centre falls in a prior zone (ADR-0089).
+const DEFAULT_BOOST: f32 = 0.05;
+
+/// Largest corner/bottom-band fraction a prior may claim: above
+/// half the image a "corner" zone would overlap its opposite
+/// corner, so the zone stops being a corner (ADR-0089).
+const MAX_ZONE_FRACTION: f32 = 0.5;
+
+/// Largest prior boost: a boost above this could rescue a 0.60
+/// match past a 0.80 threshold, which stops being a *weak* prior
+/// (ADR-0089).
+const MAX_BOOST: f32 = 0.20;
+
 /// IoU above which two matches of one template are the same
 /// detection (the lower score is dropped).
 const DEDUP_IOU: f64 = 0.5;
@@ -89,7 +125,9 @@ const MIN_TEMPLATE_PX: u32 = 4;
 
 /// One template match: the template that matched, where, at what
 /// scale, and how strongly (full-resolution zero-mean NCC score,
-/// `[-1, 1]`, `>=` the template's `match_threshold`).
+/// `[-1, 1]`, `>=` the template's `match_threshold`). When position
+/// priors apply, the match is kept when `score + prior_boost >=
+/// threshold`; `score` itself is always the raw measured NCC.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Match {
     /// Template name, e.g. `badge-ai-generated`.
@@ -102,6 +140,11 @@ pub struct Match {
     pub scale: f32,
     /// Match box in DECODED space (post-orientation pixels).
     pub bbox: Box2<Decoded>,
+    /// Position-prior boost applied to this match (`0.0` when
+    /// priors are disabled or the box centre falls outside every
+    /// prior zone). The kept/returned decision uses `score +
+    /// prior_boost`; the reported `score` is never inflated.
+    pub prior_boost: f32,
 }
 
 /// Failures of [`match_pack`].
@@ -115,15 +158,148 @@ pub enum MatchError {
     TopKZero,
 }
 
+/// Failures of [`PositionPriors::new`].
+#[derive(Debug, Error, PartialEq)]
+pub enum PriorError {
+    /// `corner_fraction` must be in `(0, 0.5]`.
+    #[error("corner_fraction must be in (0, 0.5], got {0}")]
+    CornerFraction(f32),
+    /// `bottom_band_fraction` must be in `(0, 0.5]`.
+    #[error("bottom_band_fraction must be in (0, 0.5], got {0}")]
+    BottomBandFraction(f32),
+    /// `boost` must be in `[0, 0.20]`.
+    #[error("boost must be in [0, 0.20], got {0}")]
+    Boost(f32),
+}
+
+/// Position priors for the matcher (P2-025, ADR-0089): visible AI
+/// badges and caption strips are conventionally placed in a corner
+/// (usually bottom-right) or along the bottom band, so a match
+/// whose box centre falls there gets a small additive boost. The
+/// prior is deliberately weak — it can only rescue a
+/// near-threshold match, never invent one from noise (a random
+/// patch scores ~0, far below any threshold even boosted).
+///
+/// The zones are fractions of the image, so the same priors apply
+/// at every tier. A match in two zones at once (a bottom corner is
+/// both a corner and the bottom band) gets the boost ONCE, never
+/// doubled.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PositionPriors {
+    /// Each corner zone spans this fraction of the image width and
+    /// height. Range `(0, 0.5]`.
+    pub corner_fraction: f32,
+    /// The bottom band spans this fraction of the image height,
+    /// full width. Range `(0, 0.5]`.
+    pub bottom_band_fraction: f32,
+    /// Additive score bonus for a match in a prior zone. Range
+    /// `[0, 0.20]`; `0.0` disables the prior.
+    pub boost: f32,
+}
+
+impl Default for PositionPriors {
+    /// The documented defaults (ADR-0089): corners 25% x 25%,
+    /// bottom band 15% of height, boost +0.05.
+    fn default() -> Self {
+        Self {
+            corner_fraction: DEFAULT_CORNER_FRACTION,
+            bottom_band_fraction: DEFAULT_BOTTOM_BAND_FRACTION,
+            boost: DEFAULT_BOOST,
+        }
+    }
+}
+
+impl PositionPriors {
+    /// Build priors with explicit values, validated fail-closed
+    /// (ADR-0089): `corner_fraction` and `bottom_band_fraction`
+    /// in `(0, 0.5]`, `boost` in `[0, 0.20]`.
+    pub fn new(
+        corner_fraction: f32,
+        bottom_band_fraction: f32,
+        boost: f32,
+    ) -> Result<Self, PriorError> {
+        if !(corner_fraction > 0.0 && corner_fraction <= MAX_ZONE_FRACTION) {
+            return Err(PriorError::CornerFraction(corner_fraction));
+        }
+        if !(bottom_band_fraction > 0.0 && bottom_band_fraction <= MAX_ZONE_FRACTION) {
+            return Err(PriorError::BottomBandFraction(bottom_band_fraction));
+        }
+        if !(0.0..=MAX_BOOST).contains(&boost) {
+            return Err(PriorError::Boost(boost));
+        }
+        Ok(Self {
+            corner_fraction,
+            bottom_band_fraction,
+            boost,
+        })
+    }
+
+    /// Priors that change nothing: boost `0.0`, so no match is
+    /// ever rescued or re-ranked regardless of zone.
+    pub fn disabled() -> Self {
+        Self {
+            corner_fraction: DEFAULT_CORNER_FRACTION,
+            bottom_band_fraction: DEFAULT_BOTTOM_BAND_FRACTION,
+            boost: 0.0,
+        }
+    }
+
+    /// The boost for a match box in an image of `width` x
+    /// `height`: `boost` when the box CENTRE falls in a corner
+    /// zone or the bottom band, else `0.0`. Centre-keyed (not
+    /// overlap-keyed): a large central detection that merely
+    /// touches a corner gets nothing; a mark taller than ~2x the
+    /// band whose centre sits above the band gets no band boost
+    /// (it may still get the corner boost). All arithmetic is
+    /// `f64` so a `u32::MAX` corner cannot overflow (the
+    /// mask-ops-guide precedent).
+    pub fn boost_for(&self, bbox: &Box2<Decoded>, width: u32, height: u32) -> f32 {
+        if self.boost == 0.0 || width == 0 || height == 0 {
+            return 0.0;
+        }
+        let cx = bbox.x as f64 + bbox.width as f64 / 2.0;
+        let cy = bbox.y as f64 + bbox.height as f64 / 2.0;
+        let w = width as f64;
+        let h = height as f64;
+        let cw = w * f64::from(self.corner_fraction);
+        let ch = h * f64::from(self.corner_fraction);
+        let in_corner = (cx < cw || cx >= w - cw) && (cy < ch || cy >= h - ch);
+        let in_band = cy >= h - h * f64::from(self.bottom_band_fraction);
+        if in_corner || in_band {
+            self.boost
+        } else {
+            0.0
+        }
+    }
+}
+
 /// Match every template in `pack` against `image` (decoded-space
 /// RGBA) and return the top-`top_k` matches per template, best
 /// score first. Deterministic (FR-D-06): same image + pack gives
 /// byte-identical output — iteration order is manifest order and
-/// all sorts are stable.
+/// all sorts are stable. Position priors are DISABLED: this is
+/// today's behaviour, unchanged. For priors see
+/// [`match_pack_with_priors`].
 pub fn match_pack(
     image: &RgbaImage,
     pack: &TemplatePack,
     top_k: usize,
+) -> Result<Vec<Match>, MatchError> {
+    match_pack_with_priors(image, pack, top_k, &PositionPriors::disabled())
+}
+
+/// Match with explicit position priors (P2-025, ADR-0089): after
+/// refine, each match gets `priors.boost_for(bbox, w, h)` and is
+/// kept when `score + prior_boost >= threshold`; ranking is by
+/// the effective score (`score + prior_boost`), best first. The
+/// boost never changes the sweep or the refine — only the final
+/// keep/rank decision — so the 4K < 2 s bench AC is unaffected.
+/// `Match.score` always carries the raw measured NCC.
+pub fn match_pack_with_priors(
+    image: &RgbaImage,
+    pack: &TemplatePack,
+    top_k: usize,
+    priors: &PositionPriors,
 ) -> Result<Vec<Match>, MatchError> {
     if image.width() == 0 || image.height() == 0 {
         return Err(MatchError::EmptyImage(image.width(), image.height()));
@@ -147,17 +323,24 @@ pub fn match_pack(
             let peaks = coarse_peaks(&coarse_gray, &prep, threshold - COARSE_GATE_MARGIN);
             // Refine each coarse peak at full resolution.
             for (cx, cy, _) in peaks {
-                let Some(m) = refine(&full_gray, image, template, s, &scale, cx, cy) else {
+                let Some(mut m) = refine(&full_gray, image, template, s, &scale, cx, cy) else {
                     continue;
                 };
-                if m.score >= threshold {
+                // Position prior: boost the keep decision (and the
+                // rank), never the measured score. The coarse gate
+                // is threshold - 0.10, looser than any boost, so a
+                // match the boost would rescue already survived
+                // the sweep — the prior cannot resurrect a peak
+                // the sweep dropped.
+                m.prior_boost = priors.boost_for(&m.bbox, image.width(), image.height());
+                if m.score + m.prior_boost >= threshold {
                     found.push(m);
                 }
             }
         }
-        // Best first, drop overlapping detections of this template,
-        // keep top_k.
-        found.sort_by(|a, b| b.score.total_cmp(&a.score));
+        // Best effective score first, drop overlapping detections
+        // of this template, keep top_k.
+        found.sort_by(|a, b| (b.score + b.prior_boost).total_cmp(&(a.score + a.prior_boost)));
         let mut kept: Vec<Match> = Vec::new();
         for m in found {
             if kept
@@ -173,7 +356,7 @@ pub fn match_pack(
         }
         matches.extend(kept);
     }
-    matches.sort_by(|a, b| b.score.total_cmp(&a.score));
+    matches.sort_by(|a, b| (b.score + b.prior_boost).total_cmp(&(a.score + a.prior_boost)));
     Ok(matches)
 }
 
@@ -458,6 +641,9 @@ fn refine(
         score: best.2,
         scale: full_prep.scale,
         bbox,
+        // Filled in by match_pack_with_priors (it owns the priors);
+        // refine itself is prior-agnostic.
+        prior_boost: 0.0,
     })
 }
 
@@ -617,5 +803,163 @@ mod tests {
         );
         let img = background(64, 64);
         assert_eq!(match_pack(&img, &pack, 0), Err(MatchError::TopKZero));
+    }
+
+    /// Paste `fg` then occlude the right `frac` of the pasted box
+    /// with flat gray — a deterministic partial match whose raw NCC
+    /// lands just below the badge threshold (the ablation fixture).
+    /// At `frac = 0.1` the raw score is ~0.78 (corner, scale 1.0)
+    /// and ~0.76 (band, scale 0.5): inside the boost window, so
+    /// the prior rescues it and only it.
+    fn occluded_paste(img: &mut RgbaImage, fg: &RgbaImage, x: u32, y: u32, frac: f32) {
+        paste(img, fg, x, y);
+        let ow = (fg.width() as f32 * frac) as u32;
+        for yy in y..y + fg.height() {
+            for xx in (x + fg.width() - ow)..(x + fg.width()) {
+                *img.get_pixel_mut(xx, yy) = Rgba([128, 128, 128, 255]);
+            }
+        }
+    }
+
+    #[test]
+    fn priors_boost_by_zone() {
+        let priors = PositionPriors::default();
+        assert_eq!(priors.boost, 0.05);
+        assert_eq!(priors.corner_fraction, 0.25);
+        assert_eq!(priors.bottom_band_fraction, 0.15);
+        // 512x288 image: corner zones are 128x72, band is y >= 244.8.
+        let zone = |x: u32, y: u32| {
+            let b = Box2::<Decoded>::new(x, y, 10, 10).expect("box fits");
+            priors.boost_for(&b, 512, 288)
+        };
+        assert_eq!(zone(0, 0), 0.05, "top-left corner");
+        assert_eq!(zone(500, 0), 0.05, "top-right corner");
+        assert_eq!(zone(0, 270), 0.05, "bottom-left corner");
+        assert_eq!(zone(500, 270), 0.05, "bottom-right corner");
+        assert_eq!(zone(246, 270), 0.05, "bottom band, not a corner");
+        assert_eq!(zone(246, 134), 0.0, "dead centre");
+        // Bottom corner is both zones at once: the boost applies
+        // ONCE, never doubled.
+        assert_eq!(zone(500, 270), 0.05, "overlap is not doubled");
+        // Half-open zones: centre exactly on the boundary is out.
+        assert_eq!(zone(122, 0), 0.05, "centre 127 < 128: in");
+        assert_eq!(zone(123, 0), 0.0, "centre 128 == 128: out");
+        // Disabled priors boost nothing, anywhere.
+        assert_eq!(
+            PositionPriors::disabled().boost_for(
+                &Box2::<Decoded>::new(0, 0, 10, 10).expect("box fits"),
+                512,
+                288
+            ),
+            0.0
+        );
+    }
+
+    #[test]
+    fn priors_invalid_values_rejected() {
+        assert_eq!(
+            PositionPriors::new(0.0, 0.15, 0.05),
+            Err(PriorError::CornerFraction(0.0))
+        );
+        assert_eq!(
+            PositionPriors::new(0.6, 0.15, 0.05),
+            Err(PriorError::CornerFraction(0.6))
+        );
+        assert_eq!(
+            PositionPriors::new(0.25, 0.0, 0.05),
+            Err(PriorError::BottomBandFraction(0.0))
+        );
+        assert_eq!(
+            PositionPriors::new(0.25, 0.6, 0.05),
+            Err(PriorError::BottomBandFraction(0.6))
+        );
+        assert_eq!(
+            PositionPriors::new(0.25, 0.15, 0.21),
+            Err(PriorError::Boost(0.21))
+        );
+        assert_eq!(
+            PositionPriors::new(0.25, 0.15, -0.01),
+            Err(PriorError::Boost(-0.01))
+        );
+        // Boundary values are valid.
+        assert!(PositionPriors::new(0.5, 0.5, 0.20).is_ok());
+        assert!(PositionPriors::new(0.25, 0.15, 0.0).is_ok());
+    }
+
+    #[test]
+    fn priors_rescue_corner_not_center() {
+        // ABLATION (ADR-0089): the same occluded badge, corner vs
+        // centre. Raw score ~0.78 < 0.80 threshold in both spots.
+        let pack = single_pack(&prod_pack(), "badge-ai");
+        let template = &pack.templates[0];
+        let priors = PositionPriors::default();
+        let mut corner = background(512, 288);
+        occluded_paste(&mut corner, &template.image, 352, 168, 0.1);
+        let mut centre = background(512, 288);
+        occluded_paste(&mut centre, &template.image, 176, 84, 0.1);
+        // Priors OFF: both dropped (raw below threshold).
+        assert!(
+            match_pack(&corner, &pack, 3)
+                .expect("match runs")
+                .is_empty(),
+            "corner paste must not match without priors"
+        );
+        assert!(
+            match_pack(&centre, &pack, 3)
+                .expect("match runs")
+                .is_empty(),
+            "centre paste must not match without priors"
+        );
+        // Priors ON: the corner paste is rescued, the centre one
+        // is still dropped — same pixels, only the position differs.
+        let found = match_pack_with_priors(&corner, &pack, 3, &priors).expect("match runs");
+        assert_eq!(found.len(), 1, "corner paste rescued, got {found:?}");
+        let m = &found[0];
+        assert!(m.score > 0.75 && m.score < 0.80, "raw score {}", m.score);
+        assert_eq!(m.prior_boost, 0.05);
+        assert!(m.score + m.prior_boost >= 0.80, "boosted score rescues");
+        assert_eq!((m.bbox.x, m.bbox.y), (352, 168), "box {:?}", m.bbox);
+        assert!((m.scale - 1.0).abs() < f32::EPSILON, "scale {}", m.scale);
+        assert!(
+            match_pack_with_priors(&centre, &pack, 3, &priors)
+                .expect("match runs")
+                .is_empty(),
+            "centre paste must not be rescued by priors"
+        );
+    }
+
+    #[test]
+    fn priors_rescue_bottom_band() {
+        // ABLATION (ADR-0089): half-scale occluded badge in the
+        // bottom band — raw ~0.76 < 0.80, rescued by the band boost.
+        let pack = single_pack(&prod_pack(), "badge-ai");
+        let template = &pack.templates[0];
+        let small = imageops::resize(&template.image, 80, 60, imageops::FilterType::Triangle);
+        let priors = PositionPriors::default();
+        let mut img = background(512, 288);
+        occluded_paste(&mut img, &small, 216, 228, 0.1);
+        assert!(
+            match_pack(&img, &pack, 3).expect("match runs").is_empty(),
+            "band paste must not match without priors"
+        );
+        let found = match_pack_with_priors(&img, &pack, 3, &priors).expect("match runs");
+        assert_eq!(found.len(), 1, "band paste rescued, got {found:?}");
+        let m = &found[0];
+        assert!(m.score > 0.75 && m.score < 0.80, "raw score {}", m.score);
+        assert_eq!(m.prior_boost, 0.05);
+        assert!((m.scale - 0.5).abs() < f32::EPSILON, "scale {}", m.scale);
+        assert_eq!((m.bbox.x, m.bbox.y), (216, 228), "box {:?}", m.bbox);
+    }
+
+    #[test]
+    fn priors_match_is_deterministic() {
+        let pack = single_pack(&prod_pack(), "badge-ai");
+        let template = &pack.templates[0];
+        let priors = PositionPriors::default();
+        let mut img = background(512, 288);
+        occluded_paste(&mut img, &template.image, 352, 168, 0.1);
+        let a = match_pack_with_priors(&img, &pack, 3, &priors).expect("match runs");
+        let b = match_pack_with_priors(&img, &pack, 3, &priors).expect("match runs");
+        assert_eq!(a, b, "priors must not break determinism");
     }
 }
