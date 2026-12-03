@@ -268,6 +268,17 @@ calibrate:
 calibrate-check:
     cargo run -q -p detag-engine --bin pf-calibrate -- --check
 
+# Detection eval on the synthetic set (P2-028): badge precision/recall
+# over the P2-026 eval fixtures with the pinned prod pack. Prints the
+# numbers; it has NO pass/fail gate — the upgrade procedure runs this
+# before/after a pack upgrade and the upgrade ticket judges the delta.
+eval:
+    cargo run -q -p detag-engine --bin pf-eval
+
+# Same eval as machine-readable JSON (P2-028).
+eval-json:
+    cargo run -q -p detag-engine --bin pf-eval -- --json
+
 # Regenerate the committed OpenAPI document from code (P0-067).
 # The spec is generated, never hand-edited: `just openapi-check`
 # (CI) fails when this file drifts from the code.

@@ -108,6 +108,17 @@ pub enum TemplatePackError {
         /// The unexpected entry's name.
         file: String,
     },
+    /// The loaded pack's `pack_version` is not the pinned version
+    /// (`PF_TEMPLATE_PACK_VERSION`, P2-028): the deployment expects
+    /// one pack version and refuses to match against another, so a
+    /// stale or unreviewed pack can never silently serve.
+    #[error("pack version mismatch: pinned {expected}, pack has {actual}")]
+    VersionMismatch {
+        /// The pinned version the caller required.
+        expected: u32,
+        /// The version the loaded pack actually carries.
+        actual: u32,
+    },
     /// A PNG's bytes do not hash to the manifest sha256. A one-byte
     /// flip fails the load — the checksum covers content, not length.
     #[error("template {template}: sha256 mismatch (manifest {expected}, file {actual})")]
@@ -520,6 +531,23 @@ impl TemplatePack {
         })
     }
 
+    /// Load a pack pinned to `expected` (`PF_TEMPLATE_PACK_VERSION`,
+    /// P2-028): loads exactly like [`TemplatePack::load`], then
+    /// refuses the pack when its `pack_version` differs — a stale or
+    /// unreviewed pack version can never silently serve. The version
+    /// bumps only via an upgrade ticket (detection eval before/after,
+    /// ADR-0092).
+    pub fn load_pinned(dir: &Path, expected: u32) -> Result<Self, TemplatePackError> {
+        let pack = Self::load(dir)?;
+        if pack.version != expected {
+            return Err(TemplatePackError::VersionMismatch {
+                expected,
+                actual: pack.version,
+            });
+        }
+        Ok(pack)
+    }
+
     /// The detector id stamped into quality reports: the exact string
     /// the QC report writer must put in
     /// `quality_reports.models.detector` (quality policy §5), so a
@@ -891,6 +919,32 @@ mod tests {
         assert_eq!(text.kind, TemplateKind::Text);
         assert_eq!((text.width, text.height), (160, 80));
         assert_eq!(text.params.match_threshold, 0.75);
+    }
+
+    #[test]
+    fn load_pinned_accepts_matching_version() {
+        let pack =
+            TemplatePack::load_pinned(&repo_root().join("templates").join("prod"), 1).unwrap();
+        assert_eq!(pack.pack, "prod");
+        assert_eq!(pack.version, 1);
+        assert_eq!(pack.detector_id(), "template-pack-prod-1");
+    }
+
+    #[test]
+    fn load_pinned_rejects_mismatched_version() {
+        let err =
+            TemplatePack::load_pinned(&repo_root().join("templates").join("prod"), 2).unwrap_err();
+        match &err {
+            TemplatePackError::VersionMismatch { expected, actual } => {
+                assert_eq!(*expected, 2);
+                assert_eq!(*actual, 1);
+            }
+            other => panic!("wrong error: {other:?}"),
+        }
+        assert_eq!(
+            err.to_string(),
+            "pack version mismatch: pinned 2, pack has 1"
+        );
     }
 
     #[test]
