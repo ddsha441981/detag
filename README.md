@@ -15,13 +15,13 @@ quality gates, observability. Provenance marks (C2PA) are preserved by
 default; stripping them is a gated feature, and invisible-watermark
 (SynthID-class) removal is research-only — see the compliance doc.
 
-## Status (2026-12-02)
+## Status (2026-12-04)
 
-**v0.3.0** released 2026-12-02 (tag `v0.3.0`) — epic E2.2 (Mask &
-region ops) is 12/12 tickets done, COMPLETE, Phase 2 at 22/102, 238/672
-overall (Phase 0: 105/108, Phase 1: 111/111). 1,621 tests green
-(`just verify`), CI #143 failed at the verify Test step (failing test
-unknown, logs awaited); Commits #110 stays red (historical docs commit,
+**v0.4.0** released 2026-12-04 (tag `v0.4.0`) — epic E2.3 (Detection:
+template pack) is 10/10 tickets done, COMPLETE, Phase 2 at 32/102,
+248/672 overall (Phase 0: 105/108, Phase 1: 111/111). 1,687 tests green
+(`just verify`), CI #157 green on the P2-031 merge push; CI #158 (this
+merge) in progress; Commits #110 stays red (historical docs commit,
 not rewritten).
 
 Live now: JWT auth + email verify, API keys (create/rotate/revoke,
@@ -32,8 +32,8 @@ admin usage view + CSV export, reconciliation, abuse spike detection,
 support tooling (user view/lookup, quota grants, refund guidance,
 ticket notes), email preferences + 21-template matrix.
 
-Not built yet: the removal itself (Phase 2, E2.3 Detection: template
-pack next — current ticket P2-023 Template pack format) — job creation
+Not built yet: the removal itself (Phase 2, E2.4 Detection: text
+models next — current ticket P2-033 ort runtime bootstrap) — job creation
 is a 501 stub, so no watermark can be removed yet. No console (Phase 4),
 no video pipeline (Phase 3), nothing deployed.
 
@@ -48,6 +48,13 @@ codec (fuzz-proven), morphology + feather/blend ops, NMS region merge,
 the tile planner, coordinate-space conversions, mask serialization in
 events, the mask suite, the visualizer dev CLI, and the mask ops guide
 — all parse-only / in-process so far, with no detector caller yet (E2.3).
+
+Live in E2.3: the template pack format, the NCC multi-scale matcher
+(4K in ~1 s), position priors, badge template synthesis, confidence
+calibration, the template registry with versioning, the CPU path
+decision, template golden tests, and the detection perf bench (pipeline
+910.9 ms on 4K) — plus the template authoring guide — all parse-only /
+in-process so far, with no detector caller yet (E2.4).
 
 ## Docs
 
