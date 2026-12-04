@@ -20,6 +20,7 @@ pub mod metrics;
 pub mod morphology;
 pub mod nms;
 pub mod orientation;
+pub mod ort_runtime;
 pub mod region;
 pub mod registry;
 pub mod rle;
