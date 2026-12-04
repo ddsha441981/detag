@@ -389,6 +389,20 @@ pub struct Settings {
     /// the detection eval before/after. Default 1 (the shipped
     /// `templates/prod` pack, `pack_version: 1`).
     pub template_pack_version: u32,
+    /// Env: PF_ENGINE_ORT_THREADS — ort intra-op thread count
+    /// (P2-033, ADR-0096): threads per session. 0 = auto
+    /// (available parallelism, clamped 1..=32). Explicit values
+    /// 1..=32; anything else is rejected at boot.
+    pub engine_ort_threads: usize,
+    /// Env: PF_ENGINE_ORT_ARENA — ort CPU memory arena (P2-033,
+    /// ADR-0096): true (default) enables the CPU arena allocator;
+    /// false disables it (lower memory, slower allocation).
+    /// CPU-only; it has no effect on the (unbuilt) GPU path.
+    pub engine_ort_arena: bool,
+    /// Env: PF_ENGINE_ORT_POOL_SIZE — ort session pool size
+    /// (P2-033, ADR-0096): how many sessions the runtime builds
+    /// from the model file at init. 1..=16. Default 2.
+    pub engine_ort_pool_size: usize,
     /// Env: PF_RESULTS_TTL_FREE_H — result retention, hours.
     pub results_ttl_free_h: u64,
     /// Env: PF_RESULTS_TTL_PRO_H — result retention, hours.
@@ -689,6 +703,9 @@ impl Default for Settings {
             mask_feather_radius: 3,
             nms_iou_threshold: 0.5,
             template_pack_version: 1,
+            engine_ort_threads: 0,
+            engine_ort_arena: true,
+            engine_ort_pool_size: 2,
             results_ttl_free_h: 6,
             results_ttl_pro_h: 24,
             results_ttl_business_h: 72,
@@ -826,6 +843,9 @@ const FIELD_VARS: &[(&str, &str)] = &[
     ("mask_feather_radius", "PF_MASK_FEATHER_RADIUS"),
     ("nms_iou_threshold", "PF_NMS_IOU_THRESHOLD"),
     ("template_pack_version", "PF_TEMPLATE_PACK_VERSION"),
+    ("engine_ort_threads", "PF_ENGINE_ORT_THREADS"),
+    ("engine_ort_arena", "PF_ENGINE_ORT_ARENA"),
+    ("engine_ort_pool_size", "PF_ENGINE_ORT_POOL_SIZE"),
     ("results_ttl_free_h", "PF_RESULTS_TTL_FREE_H"),
     ("results_ttl_pro_h", "PF_RESULTS_TTL_PRO_H"),
     ("results_ttl_business_h", "PF_RESULTS_TTL_BUSINESS_H"),
@@ -1064,6 +1084,9 @@ impl Settings {
             mask_feather_radius: field!(mask_feather_radius, u8),
             nms_iou_threshold: field!(nms_iou_threshold, f32),
             template_pack_version: field!(template_pack_version, u32),
+            engine_ort_threads: field!(engine_ort_threads, usize),
+            engine_ort_arena: field!(engine_ort_arena, bool),
+            engine_ort_pool_size: field!(engine_ort_pool_size, usize),
             results_ttl_free_h: field!(results_ttl_free_h, u64),
             results_ttl_pro_h: field!(results_ttl_pro_h, u64),
             results_ttl_business_h: field!(results_ttl_business_h, u64),
@@ -1350,6 +1373,15 @@ impl Settings {
         }
         if self.template_pack_version == 0 {
             invalid("PF_TEMPLATE_PACK_VERSION", "must be >= 1".to_string());
+        }
+        if self.engine_ort_threads > 32 {
+            invalid(
+                "PF_ENGINE_ORT_THREADS",
+                "must be 0 (auto) or 1..=32".to_string(),
+            );
+        }
+        if self.engine_ort_pool_size == 0 || self.engine_ort_pool_size > 16 {
+            invalid("PF_ENGINE_ORT_POOL_SIZE", "must be 1..=16".to_string());
         }
         if self.rate_limit_ip_burst == 0 {
             invalid("PF_RATE_LIMIT_IP_BURST", "must be >= 1".to_string());
@@ -1750,6 +1782,9 @@ mod tests {
         "PF_ENGINE_MODELS_DIR",
         "PF_ENGINE_GPU",
         "PF_ENGINE_TILES_MAX",
+        "PF_ENGINE_ORT_THREADS",
+        "PF_ENGINE_ORT_ARENA",
+        "PF_ENGINE_ORT_POOL_SIZE",
         "PF_RESULTS_TTL_FREE_H",
         "PF_RESULTS_TTL_PRO_H",
         "PF_RESULTS_TTL_BUSINESS_H",
@@ -1864,6 +1899,9 @@ mod tests {
         assert_eq!(s.mask_feather_radius, 3);
         assert_eq!(s.nms_iou_threshold, 0.5);
         assert_eq!(s.template_pack_version, 1);
+        assert_eq!(s.engine_ort_threads, 0);
+        assert!(s.engine_ort_arena);
+        assert_eq!(s.engine_ort_pool_size, 2);
         assert_eq!(s.results_ttl_free_h, 6);
         assert_eq!(s.results_ttl_pro_h, 24);
         assert_eq!(s.results_ttl_business_h, 72);
@@ -1874,6 +1912,39 @@ mod tests {
         assert!(s.web_origin.is_empty());
         assert_eq!(s.environment, "dev");
         assert!(s.docs_enabled());
+    }
+
+    /// Ort vars (P2-033, ADR-0096): env values parse, out-of-range
+    /// values are rejected naming the var (boot fail-closed).
+    /// The parse block and the reject loop take SEPARATE locks:
+    /// a second `clean_env()` while the first lock is alive would
+    /// deadlock on ENV_LOCK (non-reentrant).
+    #[test]
+    fn engine_ort_vars_parse_and_validate() {
+        {
+            let _env = clean_env();
+            env::set_var("PF_ENGINE_ORT_THREADS", "4");
+            env::set_var("PF_ENGINE_ORT_ARENA", "false");
+            env::set_var("PF_ENGINE_ORT_POOL_SIZE", "3");
+            let s = Settings::load_from(None).expect("ort env must load");
+            assert_eq!(s.engine_ort_threads, 4);
+            assert!(!s.engine_ort_arena);
+            assert_eq!(s.engine_ort_pool_size, 3);
+        }
+
+        for (var, value) in [
+            ("PF_ENGINE_ORT_THREADS", "33"),
+            ("PF_ENGINE_ORT_POOL_SIZE", "0"),
+            ("PF_ENGINE_ORT_POOL_SIZE", "17"),
+        ] {
+            let _env = clean_env();
+            env::set_var(var, value);
+            let err = Settings::load_from(None).expect_err("out of range must fail");
+            match &err {
+                ConfigError::Invalid { var: got, .. } => assert_eq!(got, var),
+                other => panic!("expected Invalid for {var}, got: {other}"),
+            }
+        }
     }
 
     #[test]

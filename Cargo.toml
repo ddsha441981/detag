@@ -54,6 +54,18 @@ proptest = "1"
 criterion = { version = "0.7", features = ["html_reports"] }
 image = { version = "0.25", default-features = false } # P2-002: engine enables only the matrix formats (png/jpeg/webp + tiff/avif features); no other crate uses image.
 imageproc = { version = "0.25", default-features = false } # P2-013: morphology only — its defaults turn on image/default (whole default-formats set + ravif, the P2-008/CI-FAIL-033 trap); morphology needs no rayon/display-window/property-testing.
+# P2-033 (ADR-0096): ort 2.0.0-rc.15 (ONNX Runtime 1.31) — the text-model
+# runtime (FR-D-02). Exact pin (=): it is a pre-release, so a caret would
+# float across RCs. Minimal features: std (file sessions), download-binaries
+# (prebuilt ORT dylibs; skipped locally via ORT_LIB_LOCATION — the pyke CDN
+# is Cloudflare-blocked for this VM's egress IP, see ADR-0096), tls-rustls
+# (pure-Rust TLS for the download; no system OpenSSL needed), copy-dylibs
+# (dylibs next to test/dev binaries), api-31 (the 1.31 API surface).
+# NO ndarray (Tensor::from_array takes (shape, Vec) without it), NO tracing
+# (engine logs via its own tracing dep), NO cuda (the GPU build would
+# replace the CPU binaries; PF_ENGINE_GPU > 0 fails closed until a GPU host
+# exists — ADR-0096 §4).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls", "copy-dylibs", "api-31"] }
 exif = { package = "kamadak-exif", version = "0.6" } # P2-003: EXIF summary extraction (orientation/camera/software); pure Rust, no system deps.
 jsonwebtoken = { version = "11", default-features = false, features = ["aws_lc_rs"] }
 sha2 = "0.11"

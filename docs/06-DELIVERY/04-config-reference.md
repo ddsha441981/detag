@@ -41,6 +41,9 @@
 | `PF_DOMAIN` | `localhost` | caddy (compose) |
 | `PF_ENGINE_GPU` | `0` | worker/engine |
 | `PF_ENGINE_MODELS_DIR` | `./models` | worker/engine |
+| `PF_ENGINE_ORT_ARENA` | `true` | worker/engine |
+| `PF_ENGINE_ORT_POOL_SIZE` | `2` | worker/engine |
+| `PF_ENGINE_ORT_THREADS` | `0` | worker/engine |
 | `PF_ENGINE_TILES_MAX` | `1024` | worker/engine |
 | `PF_ENVIRONMENT` | `dev` | all |
 | `PF_FEATURE_PROVENANCE_STRIP` | `false` | api |

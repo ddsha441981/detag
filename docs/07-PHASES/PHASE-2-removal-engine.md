@@ -243,12 +243,12 @@
 
 ## E2.4 — Detection: text models (area: engine/detect)
 
-- [ ] **P2-033** — ort runtime bootstrap
+- [x] **P2-033** — ort runtime bootstrap
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** — · **Prio:** P1
   - **Spec:** ort session config (threads, arena), CPU default, CUDA behind gpu flag; session pool; init logs model version.
   - **AC:**
-    - [ ] sessions initialize
-    - [ ] version logged
+    - [x] sessions initialize
+    - [x] version logged
 
 - [ ] **P2-034** — Model registry + download
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-033 · **Prio:** P1

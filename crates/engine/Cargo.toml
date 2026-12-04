@@ -37,6 +37,11 @@ sha2 = { workspace = true }
 # Morphology (P2-013): imageproc with default-features OFF — its
 # defaults enable image/default (see workspace Cargo.toml).
 imageproc = { workspace = true }
+# ONNX Runtime (P2-033, ADR-0096): the text-model runtime (FR-D-02).
+# Features are pinned in the workspace dep (minimal set, no cuda).
+ort = { workspace = true }
+# Tracing for the ort init log (model version, threads, arena, pool).
+tracing = { workspace = true }
 
 [dev-dependencies]
 criterion.workspace = true
