@@ -82,6 +82,12 @@ COPY --from=builder /tmp/detag-worker /app/detag-worker
 # mounts the volume here in P0-085. The directory is created owned by
 # the runtime user so the verify step can read it as non-root.
 RUN mkdir -p /models && chown detag:detag /models
+# The committed registry manifest seeds the models volume: Docker
+# copies image content into a fresh named volume at creation, so a
+# first boot finds registry.json here (P2-034, ADR-0097). MUST stay
+# before the VOLUME line — writes after a VOLUME declaration are
+# discarded. The worker only reads the manifest (root-owned, 644).
+COPY models/registry.json /models/registry.json
 VOLUME /models
 ENV PF_ENGINE_MODELS_DIR=/models
 USER detag

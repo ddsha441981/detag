@@ -42,6 +42,10 @@ imageproc = { workspace = true }
 ort = { workspace = true }
 # Tracing for the ort init log (model version, threads, arena, pool).
 tracing = { workspace = true }
+# Model downloads (P2-034, ADR-0097): fetch a missing model from
+# its registry source_url. The workspace pin is rustls-only
+# (default-features off); chunked reads need no extra feature.
+reqwest = { workspace = true }
 
 [dev-dependencies]
 criterion.workspace = true

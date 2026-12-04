@@ -42,13 +42,23 @@ async fn main() {
     init_tracing(&settings, "detag-worker");
     // Unknown PF_FEATURE_* flags warn (a typo must not silently do nothing).
     warn_unknown_feature_flags();
-    // Models (P0-084): verify every model the registry requires before
-    // any worker starts consuming jobs. Phase 0 requires none, so this
-    // only attests the empty registry — the sha256 check itself is real
-    // and runs on the first Phase-2 entry. A failure is a boot error.
-    let verified = detag_engine::registry::verify_models(
+    // Models (P0-084, P2-034): load the registry manifest from
+    // {PF_ENGINE_MODELS_DIR}/registry.json and make the models dir
+    // match it — verify on-disk models by sha256, download missing
+    // ones from their source_url — before any worker starts
+    // consuming jobs. A corrupt model refuses start (exit 1) with
+    // a structured alert log; a missing manifest is an empty
+    // registry (Phase-2 bootstrap: no model chosen yet).
+    let manifest = detag_engine::registry::RegistryManifest::load(std::path::Path::new(
+        &settings.engine_models_dir,
+    ))
+    .unwrap_or_else(|err| {
+        eprintln!("detag-worker: model registry failed to load: {err}");
+        std::process::exit(1);
+    });
+    let report = detag_engine::registry::ensure_models(
         std::path::Path::new(&settings.engine_models_dir),
-        &detag_engine::registry::required_models(),
+        &manifest,
     )
     .await
     .unwrap_or_else(|err| {
@@ -57,7 +67,8 @@ async fn main() {
     });
     tracing::info!(
         models_dir = %settings.engine_models_dir,
-        verified,
+        verified = report.verified,
+        downloaded = report.downloaded,
         "models verified"
     );
     // Job/queue metrics hooks (P0-029): the registry is owned by this
