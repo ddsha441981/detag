@@ -32,12 +32,14 @@ daemon on this VM).
 `Dockerfile.worker` is the same cargo-chef base with the worker
 binary, `ffmpeg` runtime deps (video work lands in Phase 3), and a
 models volume: `PF_ENGINE_MODELS_DIR` defaults to `/models` inside
-the image and compose mounts the volume there (P0-085). The worker
-verifies every model the registry requires (sha256) at startup,
-before consuming jobs — a failed verification is a boot error.
-Phase 0 requires no model, so the check attests an empty registry;
-downloading a missing model lands in Phase 2 with the first real
-registry entry (license audit). `HEALTHCHECK` hits the worker's
+the image and compose mounts the volume there (P0-085). The worker loads the
+model registry (`{PF_ENGINE_MODELS_DIR}/registry.json`, P2-034, ADR-0097) at
+startup and makes the models dir match it — verify on-disk models by sha256,
+download missing ones from their `source_url` — before consuming jobs. A
+corrupt model refuses start (exit 1) with a structured alert log. The image
+build copies the committed `models/registry.json` into `/models`, which seeds
+a fresh named volume; the manifest is empty until P2-035 lands the first real
+entry (DBNet, sha256 measured from the real artifact). `HEALTHCHECK` hits the worker's
 `/metrics` on port 9092. Size: the same `just image-size-check`
 builds this image against a 200 MB uncompressed ceiling — a Phase-0
 ops guardrail, not an NFR (NFR-63 caps API images only; the worker

@@ -250,11 +250,11 @@
     - [x] sessions initialize
     - [x] version logged
 
-- [ ] **P2-034** — Model registry + download
+- [x] **P2-034** — Model registry + download
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-033 · **Prio:** P1
   - **Spec:** Registry manifest {model_id, file, sha256, license, source_url}; boot verifies/downloads into PF_ENGINE_MODELS_DIR; corrupt model refuses start + alert.
   - **AC:**
-    - [ ] corrupt-sha refusal tested
+    - [x] corrupt-sha refusal tested
 
 - [ ] **P2-035** — DBNet text-det integration
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-034 · **Prio:** P1
