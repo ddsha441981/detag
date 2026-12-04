@@ -233,11 +233,11 @@
   - **AC:**
     - [x] bench recorded
 
-- [ ] **P2-032** — Template authoring guide
+- [x] **P2-032** — Template authoring guide
   - **Type:** docs · **Area:** engine/detect · **Est:** S · **Deps:** P2-031 · **Prio:** P1
   - **Spec:** How to add a badge template (render, manifest, eval, ship); legal note (synthesized only).
   - **AC:**
-    - [ ] guide committed
+    - [x] guide committed
 
 ---
 
