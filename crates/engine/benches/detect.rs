@@ -105,9 +105,41 @@ fn bench_matcher(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_matcher_pipeline(c: &mut Criterion) {
+    // P2-031: the NCC + prior pipeline as shipped — the production
+    // call shape (`match_pack_with_priors`, top_k 4, default priors;
+    // the same call `pf-eval` and the golden suite make) against the
+    // clean tier fixtures (worst-case cost: the full sweep runs,
+    // nothing matches so no refine work). Compare against `matcher/*`
+    // (P2-024, priors disabled): the prior only touches the keep/rank
+    // decision after refine, so the pipeline must cost ~the same.
+    use detag_engine::detect::{match_pack_with_priors, PositionPriors};
+    use detag_engine::template_pack::TemplatePack;
+    let pack = TemplatePack::load(&support::repo_root().join("templates").join("prod"))
+        .expect("prod pack loads");
+    let priors = PositionPriors::default();
+    let mut group = c.benchmark_group("detect");
+    for (tier, file, _, _) in support::TIERS {
+        let bytes = support::load_fixture(file);
+        group.bench_function(format!("pipeline/{tier}"), |b| {
+            b.iter_batched(
+                || support::decode_png(&bytes),
+                |img| {
+                    let rgba = img.to_rgba8();
+                    black_box(
+                        match_pack_with_priors(&rgba, &pack, 4, &priors).expect("match runs"),
+                    );
+                },
+                BatchSize::SmallInput,
+            );
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     name = benches;
     config = support::criterion();
-    targets = bench_detect_prologue, bench_pack_verify, bench_matcher
+    targets = bench_detect_prologue, bench_pack_verify, bench_matcher, bench_matcher_pipeline
 );
 criterion_main!(benches);

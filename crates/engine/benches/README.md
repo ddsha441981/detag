@@ -7,7 +7,7 @@ tier (512², 1080p, 4K). Run: `just bench`.
 
 | Bench file | Measures today |
 | --- | --- |
-| `detect.rs` | Detect prologue: decode tier fixture + resize to the 512-wide match scale; template-pack load + sha256-verify. |
+| `detect.rs` | Detect prologue: decode tier fixture + resize to the 512-wide match scale; template-pack load + sha256-verify. NCC matcher per tier (`matcher/<tier>`, P2-024) + NCC + prior pipeline per tier (`pipeline/<tier>`, P2-031, the production call shape: `match_pack_with_priors`, top_k 4, default priors). |
 | `inpaint.rs` | Tile throughput (tiles/s): decode + 512×512 tiles + Gaussian blur per tile. |
 | `encode.rs` | Re-encode per tier: JPEG q95 (4:4:4) + PNG, time per encode. |
 | `full_job.rs` | Chained stages per tier (decode → blur tiles → JPEG) + video input prep (load 1080p fixture + sha256). |
@@ -18,11 +18,7 @@ tier (512², 1080p, 4K). Run: `just bench`.
 The engine is a Phase 2 placeholder, so these benches measure the
 pipeline's **scaffold operations**, not the product stages:
 
-- **Detect:** the NCC template-match kernel is NOT benched — the
-  naive kernel is too slow to run at full res, and faking it would
-  produce meaningless numbers. The bench measures the prologue the
-  real matcher will keep. The kernel bench lands with the Phase 2
-  matcher.
+- **Detect:** the NCC template-match kernel IS benched per tier (`matcher/<tier>`, P2-024, 4K < 2 s AC) and the shipped NCC + prior pipeline IS benched per tier (`pipeline/<tier>`, P2-031, production call shape). The prologue bench measures the steps the real matcher keeps.
 - **Inpaint:** the blur is a **proxy** for the LaMa pass (same
   tile-sized memory pattern, not the same math). Tiles/s here is a
   harness number, not an inpainting speed.
