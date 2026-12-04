@@ -462,7 +462,11 @@ impl RegionSet {
 
     /// Parse JSON, rejecting an unknown or missing `schema_version`
     /// BEFORE deserializing the body — a v2 document can never
-    /// silently parse as v1.
+    /// silently parse as v1. The parsed set is then fully validated
+    /// (CI-FAIL-040): without this, an out-of-range confidence
+    /// parsed Ok as f32 +inf, `to_json` emitted it as JSON `null`,
+    /// and the re-parse failed — a broken set that could never
+    /// round-trip. A parsed set is always a valid set.
     pub fn from_json(json: &str) -> Result<Self, RegionError> {
         let value: serde_json::Value = serde_json::from_str(json)?;
         let version = value
@@ -472,7 +476,9 @@ impl RegionSet {
         if version != u64::from(REGION_SCHEMA_VERSION) {
             return Err(RegionError::UnknownSchemaVersion(version));
         }
-        Ok(serde_json::from_value(value)?)
+        let set: Self = serde_json::from_value(value)?;
+        set.validate()?;
+        Ok(set)
     }
 }
 
@@ -640,6 +646,40 @@ mod tests {
             v2.validate(),
             Err(RegionError::UnknownSchemaVersion(2))
         ));
+    }
+
+    #[test]
+    fn from_json_rejects_out_of_range_confidence() {
+        // CI-FAIL-040: from_json used to accept any confidence that
+        // deserialized — a 77-digit integer parsed Ok as f32 +inf,
+        // to_json then emitted null for it, and the re-parse panicked
+        // the region_serde fuzzer's round-trip expect. The parse path
+        // must fail closed with the same bounds Region::validate
+        // enforces (0.0..=1.0, finite).
+        for confidence in [
+            "1.5",
+            "-0.1",
+            "1033333333333333333333333333333333333333333333333333333333333333333333333333333",
+        ] {
+            let json = format!(
+                r#"{{"schema_version":1,"image_width":100,"image_height":80,"regions":[{{"shape":{{"type":"box","x":0,"y":0,"width":1,"height":1}},"kind":"text","confidence":{confidence}}}]}}"#
+            );
+            assert!(
+                matches!(
+                    RegionSet::from_json(&json),
+                    Err(RegionError::InvalidRegion(_))
+                ),
+                "confidence {confidence} must be rejected, got Ok"
+            );
+        }
+        // The seed-corpus overflow form must be rejected too (whether
+        // serde overflows it to +inf or errors on the literal, the
+        // answer is Err, never a broken set).
+        let json = r#"{"schema_version":1,"image_width":100,"image_height":80,"regions":[{"shape":{"type":"box","x":0,"y":0,"width":1,"height":1},"kind":"text","confidence":1e400}]}"#;
+        assert!(
+            RegionSet::from_json(json).is_err(),
+            "confidence 1e400 must be rejected"
+        );
     }
 
     #[test]
