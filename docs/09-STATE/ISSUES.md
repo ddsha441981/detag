@@ -986,6 +986,13 @@
 - Fix: `RegionSet::from_json` now validates the parsed set (`RegionSet::validate`, same bounds as `Region::validate`) before returning Ok, so the fuzzer's input gets a typed Err instead of a broken set; a parsed set is always a valid set (consistent with `MaskSnapshot::from_json`, which already validates). Do NOT weaken the fuzz target's round-trip assert.
 - Status: fixed (f1a0580) — crash input replays clean under the fuzzer (exit 0, no panic; re-confirmed by the 337th against the recorded crash input, FUZZ_EXIT=0, 5 ms, no new artifact) + new unit test `from_json_rejects_out_of_range_confidence` (27/27 region tests green); full `just verify` (P2-032 attempt 3, 1687 passed, 0 failed) covers the tree; pending nightly confirmation (the next nightly fuzz job re-runs region_serde).
 
+### CI-FAIL-041 [bug] CI #160 (P2-033 merge) smoke + image-size fail — Docker link needs libstdc++
+- Date: 2026-12-05 · Ticket: (CI fix, owner's report 2026-12-05 ~02:12 IST + logs zip) · Severity: S1 (smoke + image-size red on main; verify/cargo-deny/gitleaks green, Commits green)
+- Symptom: run on ce7af54 (P2-033 merge push, 2026-12-04 16:05–16:21 UTC) — smoke failed building detag-worker, image-size failed building detag-api, both at the Docker release link step: `rust-lld: error: unable to find library -lstdc++`, `could not compile detag-worker` / `detag-api`. The smoke recipe then reported `compose stack did not go healthy in 120s` as a consequence, not a second failure.
+- Cause: PROVEN from the logs + code: P2-033 (946eb61) added the `ort` crate (ort + ort-sys in Cargo.lock) — ONNX Runtime is C++, so both binaries now link `-lstdc++` (the image-size link line shows `libort_sys` and `-L /root/.cache/ort.pyke.io/...`). The Docker builder stage (Dockerfile.api / Dockerfile.worker) installs only `binutils` (for `strip`); the chef image ships no libstdc++.so, so the link dies. Local `just verify` passed because this VM has libstdc++ installed — same local-green ≠ CI-green class as CI-FAIL-033. NOT a P2-033 code defect: the ort bootstrap itself is fine (verify green 1696/0, ort dylib download works on CI).
+- Fix: builder stage of both Dockerfiles installs `libstdc++-dev` alongside `binutils`; runtime stage of both installs `libstdc++6` explicitly (the binary links libstdc++ dynamically, so the loader needs the runtime lib too) and the stale "links only glibc/libm/libgcc" comments are corrected. No Docker on this VM (DOCKER-001), so the fix cannot be built locally — CI is the full gate.
+- Status: fixed — waits on the next CI run.
+
 ## Closed issues (keep for history; prune to last 50)
 
 ### SCHEMA-DOC-001 [bug] `just test-lint-commits` red — schema-docs drift test hardcoded 20 tables, repo has 22 — FIXED
