@@ -227,11 +227,11 @@
   - **AC:**
     - [x] suite green
 
-- [ ] **P2-031** — Detection perf bench
+- [x] **P2-031** — Detection perf bench
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-030 · **Prio:** P1
   - **Spec:** NCC + prior pipeline per resolution tier; >10% regression = fix ticket; results into PROGRESS bench table.
   - **AC:**
-    - [ ] bench recorded
+    - [x] bench recorded
 
 - [ ] **P2-032** — Template authoring guide
   - **Type:** docs · **Area:** engine/detect · **Est:** S · **Deps:** P2-031 · **Prio:** P1
