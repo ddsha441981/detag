@@ -48,8 +48,12 @@ COPY . .
 # workspace release profile already sets strip = "symbols" (measured
 # 27.0 MB for the api binary in P0-083), so this is a no-op unless the
 # profile ever changes.
+# `libstdc++-dev`: P2-033's `ort` crate (ONNX Runtime is C++) makes the
+# binary link `-lstdc++`, and the chef image ships no libstdc++.so — the
+# release link died on `rust-lld: error: unable to find library -lstdc++`
+# (CI-FAIL-041, smoke + image-size on the P2-033 merge push).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends binutils \
+    && apt-get install -y --no-install-recommends binutils libstdc++-dev \
     && rm -rf /var/lib/apt/lists/* \
     && cargo build --release --bin detag-api \
     && cp target/release/detag-api /tmp/detag-api \
@@ -57,10 +61,13 @@ RUN apt-get update \
 
 FROM debian:bookworm-slim AS runtime
 # curl: the HEALTHCHECK below. ca-certificates: the S3 client (aws-sdk-s3
-# over rustls) verifies TLS against the system CA bundle. Nothing else:
-# the binary links only glibc/libm/libgcc (ldd, P0-083) — no libssl.
+# over rustls) verifies TLS against the system CA bundle. libstdc++6: the
+# binary links libstdc++ dynamically since P2-033's `ort` (CI-FAIL-041) —
+# the loader needs the runtime lib, not just the builder's -dev package.
+# Nothing else: the binary links only glibc/libm/libgcc/libstdc++
+# (ldd, P0-083, updated P2-033) — no libssl.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && apt-get install -y --no-install-recommends curl ca-certificates libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system detag --gid 10001 \
     && useradd --system --gid detag --uid 10001 --home-dir /app detag
