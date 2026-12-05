@@ -49,7 +49,7 @@ pub(crate) async fn readyz(State(state): State<AppState>) -> (StatusCode, Json<R
         db_health(&state.pool),
         redis_health(&state.settings.redis_url),
         storage_health(&state.storage),
-        async { models_health() },
+        models_health(&state.settings.engine_models_dir),
     );
     let report = Readiness::from_components(vec![db, redis, storage, models]);
     let status = if report.is_ok() {

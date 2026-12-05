@@ -256,11 +256,11 @@
   - **AC:**
     - [x] corrupt-sha refusal tested
 
-- [ ] **P2-035** — DBNet text-det integration
+- [x] **P2-035** — DBNet text-det integration
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-034 · **Prio:** P1
   - **Spec:** Pre/post: resize, normalize, binarize, boxes to regions; config thresholds; post-processing math unit-tested with tiny tensors.
   - **AC:**
-    - [ ] post-processing tests green
+    - [x] post-processing tests green
 
 - [ ] **P2-036** — EAST alternative behind flag
   - **Type:** feat · **Area:** engine/detect · **Est:** S · **Deps:** P2-035 · **Prio:** P1
