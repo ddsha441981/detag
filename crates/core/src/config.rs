@@ -424,6 +424,11 @@ pub struct Settings {
     /// this side, never up (`limit_side_len`). 32..=4096.
     /// Default 960.
     pub engine_textdet_limit_side: u32,
+    /// Env: PF_ENGINE_TEXTDET — text detector selector (P2-036,
+    /// ADR-0099): `dbnet` (PP-OCRv5 mobile det, default) or `east`
+    /// (argman/EAST, converted ONNX). Anything else fails boot.
+    /// Default "dbnet".
+    pub engine_textdet: String,
     /// Env: PF_RESULTS_TTL_FREE_H — result retention, hours.
     pub results_ttl_free_h: u64,
     /// Env: PF_RESULTS_TTL_PRO_H — result retention, hours.
@@ -731,6 +736,7 @@ impl Default for Settings {
             engine_textdet_box_thresh: 0.5,
             engine_textdet_unclip_ratio: 2.0,
             engine_textdet_limit_side: 960,
+            engine_textdet: "dbnet".to_string(),
             results_ttl_free_h: 6,
             results_ttl_pro_h: 24,
             results_ttl_business_h: 72,
@@ -878,6 +884,7 @@ const FIELD_VARS: &[(&str, &str)] = &[
         "PF_ENGINE_TEXTDET_UNCLIP_RATIO",
     ),
     ("engine_textdet_limit_side", "PF_ENGINE_TEXTDET_LIMIT_SIDE"),
+    ("engine_textdet", "PF_ENGINE_TEXTDET"),
     ("results_ttl_free_h", "PF_RESULTS_TTL_FREE_H"),
     ("results_ttl_pro_h", "PF_RESULTS_TTL_PRO_H"),
     ("results_ttl_business_h", "PF_RESULTS_TTL_BUSINESS_H"),
@@ -1123,6 +1130,7 @@ impl Settings {
             engine_textdet_box_thresh: field!(engine_textdet_box_thresh, f32),
             engine_textdet_unclip_ratio: field!(engine_textdet_unclip_ratio, f32),
             engine_textdet_limit_side: field!(engine_textdet_limit_side, u32),
+            engine_textdet: field!(engine_textdet, String),
             results_ttl_free_h: field!(results_ttl_free_h, u64),
             results_ttl_pro_h: field!(results_ttl_pro_h, u64),
             results_ttl_business_h: field!(results_ttl_business_h, u64),
@@ -1441,6 +1449,12 @@ impl Settings {
             invalid(
                 "PF_ENGINE_TEXTDET_LIMIT_SIDE",
                 "must be 32..=4096".to_string(),
+            );
+        }
+        if self.engine_textdet != "dbnet" && self.engine_textdet != "east" {
+            invalid(
+                "PF_ENGINE_TEXTDET",
+                "must be \"dbnet\" or \"east\"".to_string(),
             );
         }
         if self.rate_limit_ip_burst == 0 {
@@ -1849,6 +1863,7 @@ mod tests {
         "PF_ENGINE_TEXTDET_BOX_THRESH",
         "PF_ENGINE_TEXTDET_UNCLIP_RATIO",
         "PF_ENGINE_TEXTDET_LIMIT_SIDE",
+        "PF_ENGINE_TEXTDET",
         "PF_RESULTS_TTL_FREE_H",
         "PF_RESULTS_TTL_PRO_H",
         "PF_RESULTS_TTL_BUSINESS_H",
@@ -1970,6 +1985,7 @@ mod tests {
         assert_eq!(s.engine_textdet_box_thresh, 0.5);
         assert_eq!(s.engine_textdet_unclip_ratio, 2.0);
         assert_eq!(s.engine_textdet_limit_side, 960);
+        assert_eq!(s.engine_textdet, "dbnet");
         assert_eq!(s.results_ttl_free_h, 6);
         assert_eq!(s.results_ttl_pro_h, 24);
         assert_eq!(s.results_ttl_business_h, 72);
@@ -2046,6 +2062,29 @@ mod tests {
             match &err {
                 ConfigError::Invalid { var: got, .. } => assert_eq!(got, var),
                 other => panic!("expected Invalid for {var}, got: {other}"),
+            }
+        }
+    }
+
+    /// Text-detector flag (P2-036, ADR-0099): `east`/`dbnet` parse,
+    /// anything else (including `EAST`) is rejected naming the var.
+    #[test]
+    fn engine_textdet_flag_parses_and_validates() {
+        for value in ["dbnet", "east"] {
+            let _env = clean_env();
+            env::set_var("PF_ENGINE_TEXTDET", value);
+            let s = Settings::load_from(None).expect("flag value must load");
+            assert_eq!(s.engine_textdet, value);
+        }
+        for value in ["EAST", "DbNet", "foo", ""] {
+            let _env = clean_env();
+            env::set_var("PF_ENGINE_TEXTDET", value);
+            let err = Settings::load_from(None).expect_err("bad flag must fail");
+            match &err {
+                ConfigError::Invalid { var: got, .. } => {
+                    assert_eq!(got, "PF_ENGINE_TEXTDET")
+                }
+                other => panic!("expected Invalid for PF_ENGINE_TEXTDET, got: {other}"),
             }
         }
     }

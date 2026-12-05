@@ -166,6 +166,12 @@ impl RegistryManifest {
         }
     }
 
+    /// The entry for `model_id`, if registered (P2-036: the
+    /// detector factory resolves a kind's model through this).
+    pub fn entry(&self, model_id: &str) -> Option<&ModelEntry> {
+        self.models.iter().find(|e| e.model_id == model_id)
+    }
+
     /// Load the manifest from `{models_dir}/registry.json`. A
     /// missing file is an empty registry, NOT an error: a fresh
     /// checkout or a fresh models volume has no manifest yet, and

@@ -262,11 +262,11 @@
   - **AC:**
     - [x] post-processing tests green
 
-- [ ] **P2-036** — EAST alternative behind flag
+- [x] **P2-036** — EAST alternative behind flag
   - **Type:** feat · **Area:** engine/detect · **Est:** S · **Deps:** P2-035 · **Prio:** P1
   - **Spec:** Same trait; PF_ENGINE_TEXTDET=east|dbnet; ADR documents dbnet default rationale.
   - **AC:**
-    - [ ] flag switch works
+    - [x] flag switch works
 
 - [ ] **P2-037** — Overlay-vs-scene classifier
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-036 · **Prio:** P1

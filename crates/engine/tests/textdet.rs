@@ -7,12 +7,19 @@
 //! (the worker boot downloads it there; CI has no model file, so
 //! the run skips there). The real-model end-to-end is otherwise
 //! proven by the P2-035 probe (ADR-0098 §4).
+//!
+//! P2-036 (ADR-0099): the flag-switch test builds the dbnet
+//! detector through the factory and proves east fails closed
+//! (no EAST model pinned yet).
 
 use std::path::PathBuf;
 
 use detag_engine::ort_runtime::{OrtConfig, OrtRuntime};
 use detag_engine::registry::RegistryManifest;
-use detag_engine::textdet::{DbNetDetector, TextDetConfig, MODEL_ID};
+use detag_engine::textdet::{
+    build_text_detector, DbNetDetector, TextDetConfig, TextDetError, TextDetKind, TextDetector,
+    EAST_MODEL_ID, MODEL_ID,
+};
 use image::{Rgb, RgbImage};
 
 fn repo_models_dir() -> PathBuf {
@@ -88,4 +95,64 @@ fn detector_runs_real_model_when_present() {
         }
     }
     let _ = detector.detect(&barred).expect("detect must run");
+}
+
+/// The flag switch works end-to-end (P2-036, ADR-0099): the factory
+/// builds the dbnet detector against the real model when present
+/// (blank image → no boxes), and east fails closed — no EAST model
+/// is pinned yet, so the factory refuses instead of inventing one.
+/// Skips (does not fail) when the model file is absent — CI has no
+/// model file; the worker boot downloads it.
+#[test]
+fn factory_flag_switch_works() {
+    let models_dir = match std::env::var("PF_ENGINE_MODELS_DIR") {
+        Ok(dir) => PathBuf::from(dir),
+        Err(_) => {
+            eprintln!("SKIP: PF_ENGINE_MODELS_DIR not set (no model file in CI)");
+            return;
+        }
+    };
+    let model_path = models_dir.join("PP-OCRv5_mobile_det_infer.onnx");
+    if !model_path.is_file() {
+        eprintln!("SKIP: model file absent at {}", model_path.display());
+        return;
+    }
+    // Stage a models dir holding both the committed manifest and
+    // the real model file (the factory reads both from one dir).
+    let stage = std::env::temp_dir().join(format!("detag-p2-036-factory-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&stage);
+    std::fs::create_dir_all(&stage).expect("stage dir");
+    std::fs::copy(
+        repo_models_dir().join("registry.json"),
+        stage.join("registry.json"),
+    )
+    .expect("manifest copy");
+    std::fs::copy(&model_path, stage.join("PP-OCRv5_mobile_det_infer.onnx")).expect("model copy");
+    let ort_config = OrtConfig {
+        threads: 2,
+        arena: true,
+        gpu: false,
+        pool_size: 1,
+    };
+    let det_config = TextDetConfig::default();
+    // dbnet (the default) builds and runs.
+    let detector = build_text_detector(TextDetKind::DbNet, &stage, &ort_config, &det_config)
+        .expect("dbnet factory must build");
+    let white = RgbImage::from_pixel(256, 256, Rgb([255, 255, 255]));
+    let regions = detector.detect(&white).expect("detect must run");
+    assert!(
+        regions.is_empty(),
+        "blank image must yield no boxes: {regions:?}"
+    );
+    // The flag parses east — but east has no pinned model, so the
+    // factory fails closed instead of running a phantom model.
+    let err = match build_text_detector(TextDetKind::East, &stage, &ort_config, &det_config) {
+        Ok(_) => panic!("east with no registry entry must fail closed"),
+        Err(err) => err,
+    };
+    assert!(
+        matches!(err, TextDetError::ModelNotRegistered(EAST_MODEL_ID)),
+        "{err:?}"
+    );
+    let _ = std::fs::remove_dir_all(&stage);
 }
