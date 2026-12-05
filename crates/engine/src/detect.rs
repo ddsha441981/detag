@@ -244,6 +244,38 @@ impl PositionPriors {
         }
     }
 
+    /// Whether the box CENTRE falls in a prior zone (a corner zone
+    /// or the bottom band), centre-keyed (not overlap-keyed): a
+    /// large central detection that merely touches a corner gets
+    /// nothing; a mark taller than ~2x the band whose centre sits
+    /// above the band gets no band boost. Shared by [`Self::boost_for`]
+    /// and the overlay classifier (P2-037, ADR-0100) so the zones
+    /// have exactly one definition. All arithmetic is `f64` so a
+    /// `u32::MAX` corner cannot overflow (the mask-ops-guide
+    /// precedent).
+    pub fn in_prior_zone(
+        &self,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        image_width: u32,
+        image_height: u32,
+    ) -> bool {
+        if image_width == 0 || image_height == 0 {
+            return false;
+        }
+        let cx = x as f64 + width as f64 / 2.0;
+        let cy = y as f64 + height as f64 / 2.0;
+        let w = image_width as f64;
+        let h = image_height as f64;
+        let cw = w * f64::from(self.corner_fraction);
+        let ch = h * f64::from(self.corner_fraction);
+        let in_corner = (cx < cw || cx >= w - cw) && (cy < ch || cy >= h - ch);
+        let in_band = cy >= h - h * f64::from(self.bottom_band_fraction);
+        in_corner || in_band
+    }
+
     /// The boost for a match box in an image of `width` x
     /// `height`: `boost` when the box CENTRE falls in a corner
     /// zone or the bottom band, else `0.0`. Centre-keyed (not
@@ -257,15 +289,7 @@ impl PositionPriors {
         if self.boost == 0.0 || width == 0 || height == 0 {
             return 0.0;
         }
-        let cx = bbox.x as f64 + bbox.width as f64 / 2.0;
-        let cy = bbox.y as f64 + bbox.height as f64 / 2.0;
-        let w = width as f64;
-        let h = height as f64;
-        let cw = w * f64::from(self.corner_fraction);
-        let ch = h * f64::from(self.corner_fraction);
-        let in_corner = (cx < cw || cx >= w - cw) && (cy < ch || cy >= h - ch);
-        let in_band = cy >= h - h * f64::from(self.bottom_band_fraction);
-        if in_corner || in_band {
+        if self.in_prior_zone(bbox.x, bbox.y, bbox.width, bbox.height, width, height) {
             self.boost
         } else {
             0.0

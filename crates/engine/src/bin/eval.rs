@@ -1,7 +1,19 @@
 //! `pf-eval` — dev-only detection-eval tool (P2-028, ADR-0092).
 //!
 //! Usage: `pf-eval` (human summary) or `pf-eval --json` (one JSON
-//! object on stdout).
+//! object on stdout); `pf-eval --overlay [--json]` (P2-037,
+//! ADR-0100) runs the overlay-vs-scene ablation instead: it
+//! classifies the ground-truth box of every text fixture in the
+//! overlay pack (32 overlay positives) and every fixture in the
+//! scene-text pack (32 scene negatives) and reports one
+//! precision/recall/F1 row per heuristic alone, the combined
+//! equal-weight score, and the combined score without the
+//! position prior. Human mode prints the ablation table as
+//! Markdown (the committed copy is
+//! `docs/eval/overlay-ablation-p2-037.md`); `--json` prints one
+//! JSON object. The overlay run has NO pass/fail gate: the
+//! numbers are the measurement, and the upgrade/tuning ticket
+//! (P2-040) judges the delta.
 //!
 //! Runs [`match_pack_with_priors`] (`top_k` 4, default priors) over
 //! the P2-026 detection-eval fixture pack (68 fixtures: 64 marked +
@@ -41,10 +53,12 @@ use std::process::ExitCode;
 
 use detag_core::config::Settings;
 use detag_engine::detect::{match_pack_with_priors, PositionPriors};
+use detag_engine::overlay::{classify, OverlayConfig, OverlayFeatures};
 use detag_engine::template_pack::TemplatePack;
+use detag_engine::textdet::TextBox;
 use serde::Deserialize;
 
-const USAGE: &str = "usage: pf-eval [--json]";
+const USAGE: &str = "usage: pf-eval [--json] | pf-eval --overlay [--json]";
 
 /// `top_k` per template for the eval run (ADR-0091, same as
 /// `pf-calibrate`).
@@ -65,6 +79,8 @@ struct EvalFixture {
     file: String,
     template: String,
     kind: String,
+    #[serde(default)]
+    background: String,
     #[serde(rename = "box")]
     bbox: EvalBox,
 }
@@ -124,15 +140,22 @@ impl EvalCounts {
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    let json = match args.as_slice() {
-        [] => false,
-        [a] if a == "--json" => true,
+    let (overlay, json) = match args.as_slice() {
+        [] => (false, false),
+        [a] if a == "--json" => (false, true),
+        [a] if a == "--overlay" => (true, false),
+        [a, b] if a == "--overlay" && b == "--json" => (true, true),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
     };
-    match run(json) {
+    let result = if overlay {
+        run_overlay(json)
+    } else {
+        run(json)
+    };
+    match result {
         Ok(summary) => {
             println!("{summary}");
             ExitCode::SUCCESS
@@ -242,6 +265,287 @@ fn run(json: bool) -> Result<String, String> {
             DETECTION_IOU,
         ))
     }
+}
+
+fn scene_eval_dir() -> PathBuf {
+    repo_root()
+        .join("crates")
+        .join("engine")
+        .join("tests")
+        .join("fixtures")
+        .join("detect-eval-scene")
+}
+
+/// One overlay-eval sample: a ground-truth box with its true class
+/// (overlay text fixture = positive, scene-text fixture = negative).
+struct OverlaySample {
+    is_overlay: bool,
+    background: String,
+    features: OverlayFeatures,
+    score: f32,
+}
+
+/// One ablation row: a single feature (or a combination)
+/// thresholded into overlay/scene decisions over the paired set.
+#[derive(Debug, Clone, Copy)]
+struct AblationRow {
+    name: &'static str,
+    tp: u32,
+    fp: u32,
+    tn: u32,
+    fn_: u32,
+}
+
+impl AblationRow {
+    fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            tp: 0,
+            fp: 0,
+            tn: 0,
+            fn_: 0,
+        }
+    }
+
+    fn add(&mut self, truth_is_overlay: bool, predicted_overlay: bool) {
+        match (truth_is_overlay, predicted_overlay) {
+            (true, true) => self.tp += 1,
+            (false, true) => self.fp += 1,
+            (false, false) => self.tn += 1,
+            (true, false) => self.fn_ += 1,
+        }
+    }
+
+    fn precision(&self) -> f64 {
+        let denom = u64::from(self.tp) + u64::from(self.fp);
+        if denom == 0 {
+            1.0
+        } else {
+            f64::from(self.tp) / denom as f64
+        }
+    }
+
+    fn recall(&self) -> f64 {
+        let denom = u64::from(self.tp) + u64::from(self.fn_);
+        if denom == 0 {
+            0.0
+        } else {
+            f64::from(self.tp) / denom as f64
+        }
+    }
+
+    fn f1(&self) -> f64 {
+        let p = self.precision();
+        let r = self.recall();
+        if p + r == 0.0 {
+            0.0
+        } else {
+            2.0 * p * r / (p + r)
+        }
+    }
+
+    fn accuracy(&self) -> f64 {
+        let total =
+            u64::from(self.tp) + u64::from(self.fp) + u64::from(self.tn) + u64::from(self.fn_);
+        if total == 0 {
+            0.0
+        } else {
+            (u64::from(self.tp) + u64::from(self.tn)) as f64 / total as f64
+        }
+    }
+}
+
+/// Overlay-vs-scene ablation (P2-037, ADR-0100): classify the
+/// ground-truth box of every overlay text fixture (positive) and
+/// every scene-text fixture (negative) and report one row per
+/// heuristic alone (thresholded at 0.5, each feature's scale
+/// midpoint), the combined equal-weight score, and the combined
+/// score without the position prior (both at the configured
+/// threshold). No pass/fail gate — the numbers are the measurement.
+fn run_overlay(json: bool) -> Result<String, String> {
+    let settings = Settings::load().map_err(|e| format!("load settings: {e}"))?;
+    let config =
+        OverlayConfig::from_settings(&settings).map_err(|e| format!("overlay config: {e}"))?;
+    let overlay_text = fs::read_to_string(eval_dir().join("manifest.json"))
+        .map_err(|e| format!("read eval manifest: {e}"))?;
+    let overlay_manifest: EvalManifest =
+        serde_json::from_str(&overlay_text).map_err(|e| format!("parse eval manifest: {e}"))?;
+    let scene_text = fs::read_to_string(scene_eval_dir().join("manifest.json"))
+        .map_err(|e| format!("read scene manifest: {e}"))?;
+    let scene_manifest: OverlayManifest =
+        serde_json::from_str(&scene_text).map_err(|e| format!("parse scene manifest: {e}"))?;
+
+    let mut samples: Vec<OverlaySample> = Vec::new();
+    for fixture in overlay_manifest
+        .fixtures
+        .iter()
+        .filter(|f| f.kind == "text")
+    {
+        samples.push(classify_fixture(&eval_dir(), fixture, true, &config)?);
+    }
+    for fixture in &scene_manifest.fixtures {
+        samples.push(classify_fixture(
+            &scene_eval_dir(),
+            fixture,
+            false,
+            &config,
+        )?);
+    }
+    let positives = samples.iter().filter(|s| s.is_overlay).count();
+    let negatives = samples.len() - positives;
+    if positives == 0 || negatives == 0 {
+        return Err("overlay eval needs both classes (overlay + scene fixtures)".to_string());
+    }
+
+    // Single-feature rows at 0.5 (each feature's scale midpoint);
+    // combined rows at the configured threshold.
+    let mut rows = vec![
+        AblationRow::new("uniformity"),
+        AblationRow::new("edge_excess"),
+        AblationRow::new("position"),
+        AblationRow::new("contrast"),
+        AblationRow::new("combined"),
+        AblationRow::new("combined_no_position"),
+    ];
+    for sample in &samples {
+        let f = sample.features;
+        let values = [
+            f.uniformity,
+            f.edge_excess,
+            f.position,
+            f.contrast,
+            sample.score,
+            (f.uniformity + f.edge_excess + f.contrast) / 3.0,
+        ];
+        for (row, value) in rows.iter_mut().zip(values) {
+            let threshold = if row.name.starts_with("combined") {
+                config.threshold
+            } else {
+                0.5
+            };
+            row.add(sample.is_overlay, value >= threshold);
+        }
+    }
+
+    // Per-background accuracy of the combined row.
+    let mut per_background: Vec<(&str, u32, u32)> = Vec::new();
+    for background in ["flat-light", "flat-dark", "gradient-h", "noise-blocks"] {
+        let total = samples
+            .iter()
+            .filter(|s| s.background == background)
+            .count() as u32;
+        let correct = samples
+            .iter()
+            .filter(|s| s.background == background)
+            .filter(|s| (s.score >= config.threshold) == s.is_overlay)
+            .count() as u32;
+        per_background.push((background, correct, total));
+    }
+
+    if json {
+        let mut out = format!(
+            "{{\"threshold\":{},\"positives\":{},\"negatives\":{},\"rows\":[",
+            config.threshold, positives, negatives
+        );
+        for (i, row) in rows.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"row\":\"{}\",\"tp\":{},\"fp\":{},\"tn\":{},\"fn\":{},\"precision\":{:.4},\"recall\":{:.4},\"f1\":{:.4},\"accuracy\":{:.4}}}",
+                row.name, row.tp, row.fp, row.tn, row.fn_, row.precision(), row.recall(), row.f1(), row.accuracy()
+            ));
+        }
+        out.push_str("],\"per_background\":[");
+        for (i, (background, correct, total)) in per_background.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"background\":\"{background}\",\"correct\":{correct},\"total\":{total}}}"
+            ));
+        }
+        out.push_str("]}");
+        return Ok(out);
+    }
+
+    let mut out = String::from("# Overlay-vs-scene ablation (P2-037)\n\n");
+    out.push_str(&format!(
+        "> Generated by `pf-eval --overlay` (ADR-0100). {positives} overlay text fixtures \
+         (positives) + {negatives} scene-text fixtures (negatives), ground-truth boxes, \
+         threshold {:.2} (`PF_ENGINE_OVERLAY_THRESHOLD`). Single-feature rows are thresholded \
+         at 0.5 (each feature's scale midpoint); combined rows at the configured threshold. \
+         No pass/fail gate — the numbers are the measurement; P2-040 tunes weights/threshold.\n\n",
+        config.threshold
+    ));
+    out.push_str("| row | TP | FP | TN | FN | precision | recall | F1 | accuracy |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    for row in &rows {
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {:.4} | {:.4} | {:.4} | {:.4} |\n",
+            row.name,
+            row.tp,
+            row.fp,
+            row.tn,
+            row.fn_,
+            row.precision(),
+            row.recall(),
+            row.f1(),
+            row.accuracy()
+        ));
+    }
+    out.push_str("\n## Per-background accuracy (combined row)\n\n");
+    out.push_str("| background | correct | total |\n| --- | --- | --- |\n");
+    for (background, correct, total) in &per_background {
+        out.push_str(&format!("| {background} | {correct} | {total} |\n"));
+    }
+    out.push_str(
+        "\n## Notes\n\n\
+         - `position` scores exactly chance (0.5000 accuracy): the placement grid is balanced \
+         across classes, so the prior cannot discriminate on this set — it stays in the score \
+         because real overlay marks are corner/bottom biased while scene text is not.\n\
+         - `combined_no_position` beats `combined` on this set for the same reason: all 16 corner \
+         scene fixtures cross the threshold on the position prior alone.\n\
+         - Noise-blocks centre overlays are the hard case (scores ~0.11): no prior, no uniform \
+         background, low contrast. Gradient-h overlays lose on uniformity + contrast (the ramp \
+         breaks the global-median split).\n",
+    );
+    Ok(out)
+}
+
+fn classify_fixture(
+    dir: &std::path::Path,
+    fixture: &EvalFixture,
+    is_overlay: bool,
+    config: &OverlayConfig,
+) -> Result<OverlaySample, String> {
+    let path = dir.join(&fixture.file);
+    let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let image = image::load_from_memory(&bytes)
+        .map_err(|e| format!("decode {}: {e}", path.display()))?
+        .to_rgb8();
+    let bbox = TextBox {
+        x: fixture.bbox.x,
+        y: fixture.bbox.y,
+        width: fixture.bbox.w,
+        height: fixture.bbox.h,
+        score: 1.0,
+    };
+    let scored =
+        classify(&image, &bbox, config).map_err(|e| format!("classify {}: {e}", fixture.file))?;
+    Ok(OverlaySample {
+        is_overlay,
+        background: fixture.background.clone(),
+        features: scored.features,
+        score: scored.score,
+    })
+}
+
+/// Scene-text manifest: same fixture shape as the overlay pack,
+/// no clean controls.
+#[derive(Debug, Deserialize)]
+struct OverlayManifest {
+    fixtures: Vec<EvalFixture>,
 }
 
 /// Score one marked fixture: returns (is TP, FP count). A badge

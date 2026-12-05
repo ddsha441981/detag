@@ -268,11 +268,11 @@
   - **AC:**
     - [x] flag switch works
 
-- [ ] **P2-037** — Overlay-vs-scene classifier
+- [x] **P2-037** — Overlay-vs-scene classifier
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-036 · **Prio:** P1
   - **Spec:** Heuristics: uniform background, edge density, position priors, contrast to surroundings produce is_overlay score; threshold tunable; ablation in eval.
   - **AC:**
-    - [ ] eval table committed
+    - [x] eval table committed
 
 - [ ] **P2-038** — Detection result schema
   - **Type:** feat · **Area:** engine/detect · **Est:** S · **Deps:** P2-037 · **Prio:** P1
