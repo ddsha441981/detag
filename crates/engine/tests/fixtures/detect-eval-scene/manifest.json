@@ -1,0 +1,601 @@
+{
+  "backgrounds": [
+    "flat-light",
+    "flat-dark",
+    "gradient-h",
+    "noise-blocks"
+  ],
+  "canvas": {
+    "height": 450,
+    "width": 800
+  },
+  "detector_id": "template-pack-prod-1",
+  "fixtures": [
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 12969,
+      "file": "scene-text-ai-generated-flat-light-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-generated-flat-light-corner.png",
+      "paired_overlay": "text-ai-generated-flat-light-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "4ca61d13ba71f08910ad6212d33c4c85590ff84b85ce58b07e507110e9c7a9dc",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 12986,
+      "file": "scene-text-ai-generated-flat-light-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-generated-flat-light-centre.png",
+      "paired_overlay": "text-ai-generated-flat-light-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "174a8735530e2e8462fae0fc71d21e3e7d09b88ec2bc72ce1e5115f04a70f601",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 14965,
+      "file": "scene-text-made-with-ai-flat-light-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-made-with-ai-flat-light-corner.png",
+      "paired_overlay": "text-made-with-ai-flat-light-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "d4165cc397064519c758f4a248452154899f4491e54441948d28074ec0d0ffd7",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 14974,
+      "file": "scene-text-made-with-ai-flat-light-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-made-with-ai-flat-light-centre.png",
+      "paired_overlay": "text-made-with-ai-flat-light-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "2cc3eb47b4e3303038f5a7fa027d72d8c8d9ccc8e1c2cf5db170c6051203f7d3",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 72,
+        "y": 362
+      },
+      "bytes": 13821,
+      "file": "scene-text-generated-with-ai-flat-light-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-generated-with-ai-flat-light-corner.png",
+      "paired_overlay": "text-generated-with-ai-flat-light-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "50bf1331bf5da9c3161a11c3a38c08dfa7cf140e92a70062ee0b4eae9478f781",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 40,
+        "y": 185
+      },
+      "bytes": 13795,
+      "file": "scene-text-generated-with-ai-flat-light-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-generated-with-ai-flat-light-centre.png",
+      "paired_overlay": "text-generated-with-ai-flat-light-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "856577c98ef31d37d28d90713effb1b9e793cabbb0b14d91830fa5bd8a943f34",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 632,
+        "y": 362
+      },
+      "bytes": 4876,
+      "file": "scene-text-ai-flat-light-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-flat-light-corner.png",
+      "paired_overlay": "text-ai-flat-light-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "d39fad8999ea5e3ffb5cdf7d7c24cc094c1dde3ec0402a1caadbc64369fa0c8a",
+      "template": "text-ai"
+    },
+    {
+      "background": "flat-light",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 320,
+        "y": 185
+      },
+      "bytes": 4902,
+      "file": "scene-text-ai-flat-light-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-flat-light-centre.png",
+      "paired_overlay": "text-ai-flat-light-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "8d3f48a1ebe270179f682ec3b1c33d50e44a25ad4866927cb6f016aca959e81a",
+      "template": "text-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 15301,
+      "file": "scene-text-ai-generated-flat-dark-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-generated-flat-dark-corner.png",
+      "paired_overlay": "text-ai-generated-flat-dark-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "784f4a2764397dd9abc4574f2a486b99e88950c60e2d6fa3431ef96ecc18ef04",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 15306,
+      "file": "scene-text-ai-generated-flat-dark-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-generated-flat-dark-centre.png",
+      "paired_overlay": "text-ai-generated-flat-dark-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "71d386c469f0c23b6811c0944abb58479f9d70627ca94b9e3c9e2c067894849a",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 12219,
+      "file": "scene-text-made-with-ai-flat-dark-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-made-with-ai-flat-dark-corner.png",
+      "paired_overlay": "text-made-with-ai-flat-dark-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "827345a07db8736f2ee4b218a2bf0dabce8b14ba9ad69e48b689110675b7aa90",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 12219,
+      "file": "scene-text-made-with-ai-flat-dark-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-made-with-ai-flat-dark-centre.png",
+      "paired_overlay": "text-made-with-ai-flat-dark-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "dc9b57120cc5468b3e6bbfe3fa59079c33185a7a2a2e1be9b847a32e7bc20fea",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 72,
+        "y": 362
+      },
+      "bytes": 16778,
+      "file": "scene-text-generated-with-ai-flat-dark-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-generated-with-ai-flat-dark-corner.png",
+      "paired_overlay": "text-generated-with-ai-flat-dark-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "bb4a0af21505d5a11f933a5ed7b1fab8a9b737c4cf07d2cbf486e248c847cdb3",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 40,
+        "y": 185
+      },
+      "bytes": 16762,
+      "file": "scene-text-generated-with-ai-flat-dark-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-generated-with-ai-flat-dark-centre.png",
+      "paired_overlay": "text-generated-with-ai-flat-dark-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "52f94a1e6bf0f79e2dc18cae41d0e11e4b0669a81bb6d9f7b23f45d9b61f4958",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 632,
+        "y": 362
+      },
+      "bytes": 5529,
+      "file": "scene-text-ai-flat-dark-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-flat-dark-corner.png",
+      "paired_overlay": "text-ai-flat-dark-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "5bc77f938ebc63986dac60737637005c319ffc241f59eb928815a366b5e3b358",
+      "template": "text-ai"
+    },
+    {
+      "background": "flat-dark",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 320,
+        "y": 185
+      },
+      "bytes": 5556,
+      "file": "scene-text-ai-flat-dark-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-flat-dark-centre.png",
+      "paired_overlay": "text-ai-flat-dark-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "e719722e3deb2faec903112ae8c3f1bc6614ef61454ad73908a17031bf9fe8d5",
+      "template": "text-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 15268,
+      "file": "scene-text-ai-generated-gradient-h-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-generated-gradient-h-corner.png",
+      "paired_overlay": "text-ai-generated-gradient-h-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "21c2892d67c01c5153608390b40f65937898929e1e0c400deac0b6f37b2bb8db",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 15605,
+      "file": "scene-text-ai-generated-gradient-h-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-generated-gradient-h-centre.png",
+      "paired_overlay": "text-ai-generated-gradient-h-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "292b4417741462686eeb938adf29676254e3a61752dc2d951188473fd12b6469",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 15179,
+      "file": "scene-text-made-with-ai-gradient-h-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-made-with-ai-gradient-h-corner.png",
+      "paired_overlay": "text-made-with-ai-gradient-h-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "cdc506f9b17f1d23aa7a616e46c4601e4a3db7e0845acdcbcdff54db62945595",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 14901,
+      "file": "scene-text-made-with-ai-gradient-h-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-made-with-ai-gradient-h-centre.png",
+      "paired_overlay": "text-made-with-ai-gradient-h-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "7aaf715b971dd7049f18d8c94752342346d590a1e874f329c258cc8888e19d6c",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 72,
+        "y": 362
+      },
+      "bytes": 16834,
+      "file": "scene-text-generated-with-ai-gradient-h-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-generated-with-ai-gradient-h-corner.png",
+      "paired_overlay": "text-generated-with-ai-gradient-h-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "5ccb09f65834f33a686a2406aeae087b4c350b491fdcfe72550bb34a4e9483c0",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 40,
+        "y": 185
+      },
+      "bytes": 17016,
+      "file": "scene-text-generated-with-ai-gradient-h-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-generated-with-ai-gradient-h-centre.png",
+      "paired_overlay": "text-generated-with-ai-gradient-h-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "9319c6e9239d69428dfb7597f9e85660e17fa75684d786ef10ef75ad563d61af",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 632,
+        "y": 362
+      },
+      "bytes": 5129,
+      "file": "scene-text-ai-gradient-h-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-gradient-h-corner.png",
+      "paired_overlay": "text-ai-gradient-h-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "0c506ad22a3a33799c2f75d6f34c8ec7bc9bdeb9bdaa3a94cc3219bf2693444f",
+      "template": "text-ai"
+    },
+    {
+      "background": "gradient-h",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 320,
+        "y": 185
+      },
+      "bytes": 5598,
+      "file": "scene-text-ai-gradient-h-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-gradient-h-centre.png",
+      "paired_overlay": "text-ai-gradient-h-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "bf0c6712abe42015d83edf799fbf5c346320c3d934fbb40a42c5d3167dfbccb2",
+      "template": "text-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 31340,
+      "file": "scene-text-ai-generated-noise-blocks-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-generated-noise-blocks-corner.png",
+      "paired_overlay": "text-ai-generated-noise-blocks-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "2486f86de3b733b4a6b5c793221e17f975a83f2f7670e24cda154e06dc8492a7",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 27174,
+      "file": "scene-text-ai-generated-noise-blocks-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-generated-noise-blocks-centre.png",
+      "paired_overlay": "text-ai-generated-noise-blocks-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "d3f4270f13258ea14ca3b888ef07621b25ce1c874cd50878a939ed6ade4c26e1",
+      "template": "text-ai-generated"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 152,
+        "y": 362
+      },
+      "bytes": 30709,
+      "file": "scene-text-made-with-ai-noise-blocks-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-made-with-ai-noise-blocks-corner.png",
+      "paired_overlay": "text-made-with-ai-noise-blocks-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "885a1ed79e7e45c6d53ed977468abf573821360b17d2ffa2c92244c6db5f1d72",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 640,
+        "x": 80,
+        "y": 185
+      },
+      "bytes": 26977,
+      "file": "scene-text-made-with-ai-noise-blocks-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-made-with-ai-noise-blocks-centre.png",
+      "paired_overlay": "text-made-with-ai-noise-blocks-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "93d069a3951b6b3de2324b65cb7d51df76589b9404ecb514bbd7453432b714de",
+      "template": "text-made-with-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 72,
+        "y": 362
+      },
+      "bytes": 33382,
+      "file": "scene-text-generated-with-ai-noise-blocks-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-generated-with-ai-noise-blocks-corner.png",
+      "paired_overlay": "text-generated-with-ai-noise-blocks-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "7992872783de1aac990c1782baf48562134b1daa651bc0c01babc9b6671f6881",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 720,
+        "x": 40,
+        "y": 185
+      },
+      "bytes": 33340,
+      "file": "scene-text-generated-with-ai-noise-blocks-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-generated-with-ai-noise-blocks-centre.png",
+      "paired_overlay": "text-generated-with-ai-noise-blocks-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "31648043b6ecb19c92aeaf1874d5d2e0065d4c62c63c0f535e158252b6e2b408",
+      "template": "text-generated-with-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 632,
+        "y": 362
+      },
+      "bytes": 15847,
+      "file": "scene-text-ai-noise-blocks-corner.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-noise-blocks-corner.png",
+      "paired_overlay": "text-ai-noise-blocks-corner.png",
+      "placement": "corner",
+      "scale": 1.0,
+      "sha256": "31156d16472f16012d4b3aa3a2e02dab8d309dfbba31db937932eae9a500da46",
+      "template": "text-ai"
+    },
+    {
+      "background": "noise-blocks",
+      "box": {
+        "h": 80,
+        "w": 160,
+        "x": 320,
+        "y": 185
+      },
+      "bytes": 14318,
+      "file": "scene-text-ai-noise-blocks-centre.png",
+      "kind": "scene-text",
+      "name": "scene-text-ai-noise-blocks-centre.png",
+      "paired_overlay": "text-ai-noise-blocks-centre.png",
+      "placement": "centre",
+      "scale": 1.0,
+      "sha256": "66dd514961a6d4fc68dd56aa6db1b96ef9b7562ae06db4efadf2048a17e104e4",
+      "template": "text-ai"
+    }
+  ],
+  "generator": "scripts/eval_fixtures_gen.py",
+  "generator_version": 2,
+  "pack": "prod",
+  "pack_version": 1,
+  "placements": [
+    "corner",
+    "centre"
+  ],
+  "scale": 1.0,
+  "source": "synthesized"
+}

@@ -429,6 +429,13 @@ pub struct Settings {
     /// (argman/EAST, converted ONNX). Anything else fails boot.
     /// Default "dbnet".
     pub engine_textdet: String,
+    /// Env: PF_ENGINE_OVERLAY_THRESHOLD — overlay-vs-scene
+    /// classifier threshold (P2-037, ADR-0100): a detected text
+    /// box is an overlaid mark when its `is_overlay` score is
+    /// `>=` this. 0.0..=1.0. Default 0.30 (the midpoint of the
+    /// measured class means on the synthetic paired set: overlay
+    /// 0.413, scene 0.201).
+    pub engine_overlay_threshold: f32,
     /// Env: PF_RESULTS_TTL_FREE_H — result retention, hours.
     pub results_ttl_free_h: u64,
     /// Env: PF_RESULTS_TTL_PRO_H — result retention, hours.
@@ -737,6 +744,7 @@ impl Default for Settings {
             engine_textdet_unclip_ratio: 2.0,
             engine_textdet_limit_side: 960,
             engine_textdet: "dbnet".to_string(),
+            engine_overlay_threshold: 0.30,
             results_ttl_free_h: 6,
             results_ttl_pro_h: 24,
             results_ttl_business_h: 72,
@@ -885,6 +893,7 @@ const FIELD_VARS: &[(&str, &str)] = &[
     ),
     ("engine_textdet_limit_side", "PF_ENGINE_TEXTDET_LIMIT_SIDE"),
     ("engine_textdet", "PF_ENGINE_TEXTDET"),
+    ("engine_overlay_threshold", "PF_ENGINE_OVERLAY_THRESHOLD"),
     ("results_ttl_free_h", "PF_RESULTS_TTL_FREE_H"),
     ("results_ttl_pro_h", "PF_RESULTS_TTL_PRO_H"),
     ("results_ttl_business_h", "PF_RESULTS_TTL_BUSINESS_H"),
@@ -1131,6 +1140,7 @@ impl Settings {
             engine_textdet_unclip_ratio: field!(engine_textdet_unclip_ratio, f32),
             engine_textdet_limit_side: field!(engine_textdet_limit_side, u32),
             engine_textdet: field!(engine_textdet, String),
+            engine_overlay_threshold: field!(engine_overlay_threshold, f32),
             results_ttl_free_h: field!(results_ttl_free_h, u64),
             results_ttl_pro_h: field!(results_ttl_pro_h, u64),
             results_ttl_business_h: field!(results_ttl_business_h, u64),
@@ -1455,6 +1465,12 @@ impl Settings {
             invalid(
                 "PF_ENGINE_TEXTDET",
                 "must be \"dbnet\" or \"east\"".to_string(),
+            );
+        }
+        if !(0.0..=1.0).contains(&self.engine_overlay_threshold) {
+            invalid(
+                "PF_ENGINE_OVERLAY_THRESHOLD",
+                "must be finite and in 0.0..=1.0".to_string(),
             );
         }
         if self.rate_limit_ip_burst == 0 {
@@ -1864,6 +1880,7 @@ mod tests {
         "PF_ENGINE_TEXTDET_UNCLIP_RATIO",
         "PF_ENGINE_TEXTDET_LIMIT_SIDE",
         "PF_ENGINE_TEXTDET",
+        "PF_ENGINE_OVERLAY_THRESHOLD",
         "PF_RESULTS_TTL_FREE_H",
         "PF_RESULTS_TTL_PRO_H",
         "PF_RESULTS_TTL_BUSINESS_H",
@@ -1986,6 +2003,7 @@ mod tests {
         assert_eq!(s.engine_textdet_unclip_ratio, 2.0);
         assert_eq!(s.engine_textdet_limit_side, 960);
         assert_eq!(s.engine_textdet, "dbnet");
+        assert_eq!(s.engine_overlay_threshold, 0.30);
         assert_eq!(s.results_ttl_free_h, 6);
         assert_eq!(s.results_ttl_pro_h, 24);
         assert_eq!(s.results_ttl_business_h, 72);
@@ -2062,6 +2080,30 @@ mod tests {
             match &err {
                 ConfigError::Invalid { var: got, .. } => assert_eq!(got, var),
                 other => panic!("expected Invalid for {var}, got: {other}"),
+            }
+        }
+    }
+
+    /// Overlay threshold var (P2-037, ADR-0100): env value parses,
+    /// out-of-range values are rejected naming the var (boot
+    /// fail-closed).
+    #[test]
+    fn engine_overlay_threshold_parses_and_validates() {
+        {
+            let _env = clean_env();
+            env::set_var("PF_ENGINE_OVERLAY_THRESHOLD", "0.45");
+            let s = Settings::load_from(None).expect("threshold env must load");
+            assert_eq!(s.engine_overlay_threshold, 0.45);
+        }
+        for value in ["1.5", "-0.1"] {
+            let _env = clean_env();
+            env::set_var("PF_ENGINE_OVERLAY_THRESHOLD", value);
+            let err = Settings::load_from(None).expect_err("out of range must fail");
+            match &err {
+                ConfigError::Invalid { var: got, .. } => {
+                    assert_eq!(got, "PF_ENGINE_OVERLAY_THRESHOLD")
+                }
+                other => panic!("expected Invalid for PF_ENGINE_OVERLAY_THRESHOLD, got: {other}"),
             }
         }
     }

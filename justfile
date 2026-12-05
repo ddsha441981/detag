@@ -276,6 +276,17 @@ eval:
 eval-json:
     cargo run -q -p detag-engine --bin pf-eval -- --json
 
+# Overlay-vs-scene ablation (P2-037, ADR-0100): regenerates the
+# committed table docs/eval/overlay-ablation-p2-037.md from the
+# paired overlay/scene fixture sets. No pass/fail gate — the
+# numbers are the measurement; P2-040 tunes weights/threshold.
+eval-overlay:
+    cargo run -q -p detag-engine --bin pf-eval -- --overlay > docs/eval/overlay-ablation-p2-037.md
+
+# Same ablation as machine-readable JSON (P2-037).
+eval-overlay-json:
+    cargo run -q -p detag-engine --bin pf-eval -- --overlay --json
+
 # Regenerate the committed OpenAPI document from code (P0-067).
 # The spec is generated, never hand-edited: `just openapi-check`
 # (CI) fails when this file drifts from the code.

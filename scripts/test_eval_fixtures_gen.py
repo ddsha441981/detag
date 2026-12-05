@@ -228,5 +228,88 @@ class TestGeneration(unittest.TestCase):
             )
 
 
+class TestScenePack(unittest.TestCase):
+    """Scene-text pack (P2-037): 32 scene fixtures paired 1:1 with
+    the overlay text fixtures — same template/background/placement/
+    box, rendered as scene text instead of overlay text."""
+
+    def generate_scene_to_temp(self, tmp: str) -> tuple[Path, Path]:
+        out = Path(tmp) / "detect-eval"
+        scene_out = Path(tmp) / "detect-eval-scene"
+        eval_fixtures_gen.generate_all(
+            out, scene_out, eval_fixtures_gen.default_pack_dir()
+        )
+        return out, scene_out
+
+    def test_thirty_two_scene_text_fixtures(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            _, scene_out = self.generate_scene_to_temp(tmp)
+            manifest = json.loads((scene_out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["source"], "synthesized")
+            self.assertEqual(manifest["generator_version"], 2)
+            self.assertEqual(len(manifest["fixtures"]), 32)
+            self.assertEqual(len(list(scene_out.glob("*.png"))), 32)
+            kinds = {entry["kind"] for entry in manifest["fixtures"]}
+            self.assertEqual(kinds, {"scene-text"})
+
+    def test_scene_pairs_with_overlay_twin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out, scene_out = self.generate_scene_to_temp(tmp)
+            overlay = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            scene = json.loads((scene_out / "manifest.json").read_text(encoding="utf-8"))
+            twins = {entry["file"]: entry for entry in overlay["fixtures"]}
+            for entry in scene["fixtures"]:
+                twin = twins[entry["paired_overlay"]]
+                self.assertEqual(twin["box"], entry["box"], entry["file"])
+                self.assertEqual(twin["background"], entry["background"], entry["file"])
+                self.assertEqual(twin["template"], entry["template"], entry["file"])
+                # The scene twin differs from its overlay twin (the
+                # scene acted on the text) but only inside the box.
+                from PIL import Image
+
+                overlay_img = Image.open(out / entry["paired_overlay"]).convert("L")
+                scene_img = Image.open(scene_out / entry["file"]).convert("L")
+                box = entry["box"]
+                self.assertEqual(
+                    overlay_img.crop((0, 0, box["x"], 450)).tobytes(),
+                    scene_img.crop((0, 0, box["x"], 450)).tobytes(),
+                    f"pixels left of the box must be identical: {entry['file']}",
+                )
+                self.assertNotEqual(
+                    overlay_img.crop(
+                        (box["x"], box["y"], box["x"] + box["w"], box["y"] + box["h"])
+                    ).tobytes(),
+                    scene_img.crop(
+                        (box["x"], box["y"], box["x"] + box["w"], box["y"] + box["h"])
+                    ).tobytes(),
+                    f"pixels inside the box must differ: {entry['file']}",
+                )
+
+    def test_scene_check_passes_on_fresh_pack(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            _, scene_out = self.generate_scene_to_temp(tmp)
+            self.assertEqual(
+                eval_fixtures_gen.check_scene(
+                    scene_out, eval_fixtures_gen.default_pack_dir()
+                ),
+                0,
+            )
+
+    def test_scene_check_fails_on_tampered_fixture(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            _, scene_out = self.generate_scene_to_temp(tmp)
+            manifest = json.loads((scene_out / "manifest.json").read_text(encoding="utf-8"))
+            path = scene_out / manifest["fixtures"][0]["file"]
+            data = bytearray(path.read_bytes())
+            data[len(data) // 2] ^= 0xFF
+            path.write_bytes(bytes(data))
+            self.assertEqual(
+                eval_fixtures_gen.check_scene(
+                    scene_out, eval_fixtures_gen.default_pack_dir()
+                ),
+                1,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
