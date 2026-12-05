@@ -507,18 +507,45 @@ async fn download_to_temp(
 }
 
 /// Health probe for the `/readyz` models component (P0-066,
-/// FR-X-02): the registry state. Phase 0 requires no model, so an
-/// empty registry is ok — the detail says so plainly, and the
-/// latency is the (near-zero) cost of reading the registry, not a
-/// faked number.
-pub fn models_health() -> ComponentHealth {
+/// FR-X-02; made REAL in P2-035, ADR-0098): the registry state.
+/// A missing manifest is an empty registry (healthy — a fresh
+/// volume has no manifest yet, P2-034). An empty registry is ok —
+/// the detail says so plainly. With entries, every registered
+/// file must exist on disk with a matching streaming sha256;
+/// a missing or corrupt entry is unhealthy (the worker boot
+/// refuses start in the same case — this probe is the readyz
+/// mirror of that gate). The latency is the real cost of the
+/// reads/hashes, not a faked number.
+///
+/// NOTE (ADR-0098 §6): compose mounts the models volume only
+/// into the WORKER today, so the API's default `./models` usually
+/// has no manifest and reports healthy-empty; the worker boot
+/// remains the enforcement point. This probe fires whenever
+/// `PF_ENGINE_MODELS_DIR` points at a dir with a manifest.
+pub async fn models_health(models_dir: impl AsRef<Path>) -> ComponentHealth {
     let started = std::time::Instant::now();
-    ComponentHealth::timed(
-        "models",
-        true,
-        "no models registered — none required until Phase 2".to_string(),
-        started,
-    )
+    let models_dir = models_dir.as_ref();
+    let (ok, detail) = match RegistryManifest::load(models_dir) {
+        Err(err) => (false, format!("registry unreadable: {err}")),
+        Ok(manifest) if manifest.models.is_empty() => (
+            true,
+            "no models registered — none required until Phase 2".to_string(),
+        ),
+        Ok(manifest) => {
+            let mut bad: Option<String> = None;
+            for entry in &manifest.models {
+                if let Err(err) = verify_entry(models_dir, entry).await {
+                    bad = Some(format!("model {} unhealthy: {err}", entry.model_id));
+                    break;
+                }
+            }
+            match bad {
+                Some(detail) => (false, detail),
+                None => (true, format!("{} model(s) verified", manifest.models.len())),
+            }
+        }
+    };
+    ComponentHealth::timed("models", ok, detail, started)
 }
 
 #[cfg(test)]
@@ -602,9 +629,10 @@ mod tests {
         format!("http://{addr}")
     }
 
-    #[test]
-    fn empty_registry_is_ok_but_honest() {
-        let health = models_health();
+    #[tokio::test]
+    async fn empty_registry_is_ok_but_honest() {
+        let dir = scratch_dir("health-empty");
+        let health = models_health(&dir).await;
         assert_eq!(health.name, "models");
         assert!(health.ok, "no model is required in Phase 0: {health:?}");
         assert!(
@@ -617,6 +645,42 @@ mod tests {
             health.latency_ms < 2000,
             "registry read must be fast: {health:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn health_verifies_a_present_model_and_fails_a_missing_one() {
+        // One entry, file present with the right hash: ok.
+        let dir = scratch_dir("health-present");
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let content = b"fake model bytes";
+        std::fs::write(dir.join("m.onnx"), content).expect("write model");
+        let manifest = RegistryManifest {
+            registry_version: 1,
+            models: vec![ModelEntry {
+                model_id: "test-model".to_string(),
+                file: "m.onnx".to_string(),
+                sha256: sha256_hex(content),
+                license: "Apache-2.0".to_string(),
+                source_url: "https://example.invalid/m.onnx".to_string(),
+            }],
+        };
+        std::fs::write(
+            dir.join(REGISTRY_FILE),
+            serde_json::to_string(&manifest).expect("manifest json"),
+        )
+        .expect("write manifest");
+        let health = models_health(&dir).await;
+        assert!(health.ok, "present + matching model must be ok: {health:?}");
+        assert!(
+            health.detail.contains("1 model(s) verified"),
+            "{}",
+            health.detail
+        );
+        // Same manifest, file deleted: unhealthy, naming the model.
+        std::fs::remove_file(dir.join("m.onnx")).expect("remove model");
+        let health = models_health(&dir).await;
+        assert!(!health.ok, "missing model must be unhealthy: {health:?}");
+        assert!(health.detail.contains("test-model"), "{}", health.detail);
     }
 
     #[tokio::test]

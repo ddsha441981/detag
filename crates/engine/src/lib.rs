@@ -27,6 +27,7 @@ pub mod rle;
 pub mod spaces;
 pub mod suite;
 pub mod template_pack;
+pub mod textdet;
 pub mod tiles;
 pub mod visualizer;
 

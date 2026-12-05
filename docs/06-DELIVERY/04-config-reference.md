@@ -44,6 +44,10 @@
 | `PF_ENGINE_ORT_ARENA` | `true` | worker/engine |
 | `PF_ENGINE_ORT_POOL_SIZE` | `2` | worker/engine |
 | `PF_ENGINE_ORT_THREADS` | `0` | worker/engine |
+| `PF_ENGINE_TEXTDET_BIN_THRESH` | `0.3` | worker/engine |
+| `PF_ENGINE_TEXTDET_BOX_THRESH` | `0.5` | worker/engine |
+| `PF_ENGINE_TEXTDET_LIMIT_SIDE` | `960` | worker/engine |
+| `PF_ENGINE_TEXTDET_UNCLIP_RATIO` | `2.0` | worker/engine |
 | `PF_ENGINE_TILES_MAX` | `1024` | worker/engine |
 | `PF_ENVIRONMENT` | `dev` | all |
 | `PF_FEATURE_PROVENANCE_STRIP` | `false` | api |

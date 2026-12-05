@@ -403,6 +403,27 @@ pub struct Settings {
     /// (P2-033, ADR-0096): how many sessions the runtime builds
     /// from the model file at init. 1..=16. Default 2.
     pub engine_ort_pool_size: usize,
+    /// Env: PF_ENGINE_TEXTDET_BIN_THRESH — DBNet binarize
+    /// threshold (P2-035, ADR-0098): the probability-map value at
+    /// which a pixel counts as text (`det_db_thresh`). 0.0..=1.0.
+    /// Default 0.3.
+    pub engine_textdet_bin_thresh: f32,
+    /// Env: PF_ENGINE_TEXTDET_BOX_THRESH — DBNet box score
+    /// threshold (P2-035, ADR-0098): the minimum mean probability
+    /// inside a box for it to be kept (`det_db_box_thresh`).
+    /// 0.0..=1.0. Default 0.5.
+    pub engine_textdet_box_thresh: f32,
+    /// Env: PF_ENGINE_TEXTDET_UNCLIP_RATIO — DBNet unclip ratio
+    /// (P2-035, ADR-0098): the box grows by linear factor
+    /// `sqrt(unclip_ratio)` around its center (the box
+    /// approximation of PaddleOCR's area-based unclip,
+    /// `det_db_unclip_ratio`). 1.0..=10.0. Default 2.0.
+    pub engine_textdet_unclip_ratio: f32,
+    /// Env: PF_ENGINE_TEXTDET_LIMIT_SIDE — DBNet max input side
+    /// in px (P2-035, ADR-0098): larger images are scaled down to
+    /// this side, never up (`limit_side_len`). 32..=4096.
+    /// Default 960.
+    pub engine_textdet_limit_side: u32,
     /// Env: PF_RESULTS_TTL_FREE_H — result retention, hours.
     pub results_ttl_free_h: u64,
     /// Env: PF_RESULTS_TTL_PRO_H — result retention, hours.
@@ -706,6 +727,10 @@ impl Default for Settings {
             engine_ort_threads: 0,
             engine_ort_arena: true,
             engine_ort_pool_size: 2,
+            engine_textdet_bin_thresh: 0.3,
+            engine_textdet_box_thresh: 0.5,
+            engine_textdet_unclip_ratio: 2.0,
+            engine_textdet_limit_side: 960,
             results_ttl_free_h: 6,
             results_ttl_pro_h: 24,
             results_ttl_business_h: 72,
@@ -846,6 +871,13 @@ const FIELD_VARS: &[(&str, &str)] = &[
     ("engine_ort_threads", "PF_ENGINE_ORT_THREADS"),
     ("engine_ort_arena", "PF_ENGINE_ORT_ARENA"),
     ("engine_ort_pool_size", "PF_ENGINE_ORT_POOL_SIZE"),
+    ("engine_textdet_bin_thresh", "PF_ENGINE_TEXTDET_BIN_THRESH"),
+    ("engine_textdet_box_thresh", "PF_ENGINE_TEXTDET_BOX_THRESH"),
+    (
+        "engine_textdet_unclip_ratio",
+        "PF_ENGINE_TEXTDET_UNCLIP_RATIO",
+    ),
+    ("engine_textdet_limit_side", "PF_ENGINE_TEXTDET_LIMIT_SIDE"),
     ("results_ttl_free_h", "PF_RESULTS_TTL_FREE_H"),
     ("results_ttl_pro_h", "PF_RESULTS_TTL_PRO_H"),
     ("results_ttl_business_h", "PF_RESULTS_TTL_BUSINESS_H"),
@@ -1087,6 +1119,10 @@ impl Settings {
             engine_ort_threads: field!(engine_ort_threads, usize),
             engine_ort_arena: field!(engine_ort_arena, bool),
             engine_ort_pool_size: field!(engine_ort_pool_size, usize),
+            engine_textdet_bin_thresh: field!(engine_textdet_bin_thresh, f32),
+            engine_textdet_box_thresh: field!(engine_textdet_box_thresh, f32),
+            engine_textdet_unclip_ratio: field!(engine_textdet_unclip_ratio, f32),
+            engine_textdet_limit_side: field!(engine_textdet_limit_side, u32),
             results_ttl_free_h: field!(results_ttl_free_h, u64),
             results_ttl_pro_h: field!(results_ttl_pro_h, u64),
             results_ttl_business_h: field!(results_ttl_business_h, u64),
@@ -1382,6 +1418,30 @@ impl Settings {
         }
         if self.engine_ort_pool_size == 0 || self.engine_ort_pool_size > 16 {
             invalid("PF_ENGINE_ORT_POOL_SIZE", "must be 1..=16".to_string());
+        }
+        if !(0.0..=1.0).contains(&self.engine_textdet_bin_thresh) {
+            invalid(
+                "PF_ENGINE_TEXTDET_BIN_THRESH",
+                "must be finite and in 0.0..=1.0".to_string(),
+            );
+        }
+        if !(0.0..=1.0).contains(&self.engine_textdet_box_thresh) {
+            invalid(
+                "PF_ENGINE_TEXTDET_BOX_THRESH",
+                "must be finite and in 0.0..=1.0".to_string(),
+            );
+        }
+        if !(1.0..=10.0).contains(&self.engine_textdet_unclip_ratio) {
+            invalid(
+                "PF_ENGINE_TEXTDET_UNCLIP_RATIO",
+                "must be finite and in 1.0..=10.0".to_string(),
+            );
+        }
+        if self.engine_textdet_limit_side < 32 || self.engine_textdet_limit_side > 4096 {
+            invalid(
+                "PF_ENGINE_TEXTDET_LIMIT_SIDE",
+                "must be 32..=4096".to_string(),
+            );
         }
         if self.rate_limit_ip_burst == 0 {
             invalid("PF_RATE_LIMIT_IP_BURST", "must be >= 1".to_string());
@@ -1785,6 +1845,10 @@ mod tests {
         "PF_ENGINE_ORT_THREADS",
         "PF_ENGINE_ORT_ARENA",
         "PF_ENGINE_ORT_POOL_SIZE",
+        "PF_ENGINE_TEXTDET_BIN_THRESH",
+        "PF_ENGINE_TEXTDET_BOX_THRESH",
+        "PF_ENGINE_TEXTDET_UNCLIP_RATIO",
+        "PF_ENGINE_TEXTDET_LIMIT_SIDE",
         "PF_RESULTS_TTL_FREE_H",
         "PF_RESULTS_TTL_PRO_H",
         "PF_RESULTS_TTL_BUSINESS_H",
@@ -1902,6 +1966,10 @@ mod tests {
         assert_eq!(s.engine_ort_threads, 0);
         assert!(s.engine_ort_arena);
         assert_eq!(s.engine_ort_pool_size, 2);
+        assert_eq!(s.engine_textdet_bin_thresh, 0.3);
+        assert_eq!(s.engine_textdet_box_thresh, 0.5);
+        assert_eq!(s.engine_textdet_unclip_ratio, 2.0);
+        assert_eq!(s.engine_textdet_limit_side, 960);
         assert_eq!(s.results_ttl_free_h, 6);
         assert_eq!(s.results_ttl_pro_h, 24);
         assert_eq!(s.results_ttl_business_h, 72);
@@ -1936,6 +2004,41 @@ mod tests {
             ("PF_ENGINE_ORT_THREADS", "33"),
             ("PF_ENGINE_ORT_POOL_SIZE", "0"),
             ("PF_ENGINE_ORT_POOL_SIZE", "17"),
+        ] {
+            let _env = clean_env();
+            env::set_var(var, value);
+            let err = Settings::load_from(None).expect_err("out of range must fail");
+            match &err {
+                ConfigError::Invalid { var: got, .. } => assert_eq!(got, var),
+                other => panic!("expected Invalid for {var}, got: {other}"),
+            }
+        }
+    }
+
+    /// Textdet vars (P2-035, ADR-0098): env values parse, out-of-range
+    /// values are rejected naming the var (boot fail-closed).
+    #[test]
+    fn engine_textdet_vars_parse_and_validate() {
+        {
+            let _env = clean_env();
+            env::set_var("PF_ENGINE_TEXTDET_BIN_THRESH", "0.4");
+            env::set_var("PF_ENGINE_TEXTDET_BOX_THRESH", "0.6");
+            env::set_var("PF_ENGINE_TEXTDET_UNCLIP_RATIO", "1.5");
+            env::set_var("PF_ENGINE_TEXTDET_LIMIT_SIDE", "640");
+            let s = Settings::load_from(None).expect("textdet env must load");
+            assert_eq!(s.engine_textdet_bin_thresh, 0.4);
+            assert_eq!(s.engine_textdet_box_thresh, 0.6);
+            assert_eq!(s.engine_textdet_unclip_ratio, 1.5);
+            assert_eq!(s.engine_textdet_limit_side, 640);
+        }
+
+        for (var, value) in [
+            ("PF_ENGINE_TEXTDET_BIN_THRESH", "1.5"),
+            ("PF_ENGINE_TEXTDET_BOX_THRESH", "-0.1"),
+            ("PF_ENGINE_TEXTDET_UNCLIP_RATIO", "0.5"),
+            ("PF_ENGINE_TEXTDET_UNCLIP_RATIO", "11"),
+            ("PF_ENGINE_TEXTDET_LIMIT_SIDE", "16"),
+            ("PF_ENGINE_TEXTDET_LIMIT_SIDE", "8192"),
         ] {
             let _env = clean_env();
             env::set_var(var, value);
