@@ -51,12 +51,15 @@ COPY . .
 # workspace release profile already sets strip = "symbols" (measured
 # 6.2 MB for the worker binary in P0-084), so this is a no-op unless the
 # profile ever changes.
-# `libstdc++-dev`: P2-033's `ort` crate (ONNX Runtime is C++) makes the
+# `libstdc++-12-dev`: P2-033's `ort` crate (ONNX Runtime is C++) makes the
 # binary link `-lstdc++`, and the chef image ships no libstdc++.so — the
 # release link died on `rust-lld: error: unable to find library -lstdc++`
-# (CI-FAIL-041, smoke + image-size on the P2-033 merge push).
+# (CI-FAIL-041, smoke + image-size on the P2-033 merge push). The
+# versioned name matters: plain `libstdc++-dev` is a VIRTUAL package on
+# bookworm with no installation candidate — apt exits 100 (CI #161/#162);
+# bookworm's GCC is 12, so `libstdc++-12-dev` is the real package.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends binutils libstdc++-dev \
+    && apt-get install -y --no-install-recommends binutils libstdc++-12-dev \
     && rm -rf /var/lib/apt/lists/* \
     && cargo build --release --bin detag-worker \
     && cp target/release/detag-worker /tmp/detag-worker \
