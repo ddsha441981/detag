@@ -148,7 +148,7 @@ pub struct Match {
 }
 
 /// Failures of [`match_pack`].
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Error, PartialEq)]
 pub enum MatchError {
     /// The input image has a zero dimension.
     #[error("cannot match an empty image ({0}x{1})")]
@@ -156,6 +156,10 @@ pub enum MatchError {
     /// `top_k` must be `>= 1`.
     #[error("top_k must be >= 1, got 0")]
     TopKZero,
+    /// A threshold override must be finite with `0.0 < t <= 1.0`
+    /// (the pack loader's rule, P2-040).
+    #[error("threshold override must be finite with 0.0 < t <= 1.0, got {0}")]
+    Threshold(f32),
 }
 
 /// Failures of [`PositionPriors::new`].
@@ -325,6 +329,58 @@ pub fn match_pack_with_priors(
     top_k: usize,
     priors: &PositionPriors,
 ) -> Result<Vec<Match>, MatchError> {
+    match_pack_inner(image, pack, top_k, priors, None)
+}
+
+/// Match with explicit position priors and a single threshold
+/// override (P2-040, ADR-0103): every template's
+/// `match_threshold` is replaced by `threshold` for this call —
+/// the coarse gate, the keep check, and the ranking all use the
+/// override. The pack is untouched: its manifest thresholds stay
+/// as configured, so the override is a what-if probe, never a
+/// config change. The override must satisfy the pack loader's
+/// rule (finite, `0.0 < t <= 1.0`), else [`MatchError::Threshold`].
+///
+/// This is the threshold-tuning harness's floor run: one call at
+/// a low floor (e.g. 0.50) returns every match a higher threshold
+/// would return — and, where the coarse gate would have dropped a
+/// peak that refines above the threshold, MORE. A direct run at
+/// threshold `t` can therefore UNDERCOUNT matches (the coarse
+/// gate is `t - 0.10`, and coarse-to-refine drift can exceed
+/// that margin: on the P2-026 eval set the floor run finds one
+/// extra FP at 0.80 — a `text-ai` match refining to 0.8026 that
+/// the direct run's gate drops). So the floor run's kept set,
+/// restricted to effective score `>= t`, is a SUPERSET of a
+/// direct run at `t`, not an equal: the sweep measures the
+/// exact-match threshold response (what the matcher would return
+/// with a perfect coarse gate), while the production matcher at
+/// `t` may return fewer matches. The superset direction is what
+/// makes the sweep sound: no match a direct run would return is
+/// ever missing from the floor run — the coarse gate, the peak
+/// cap, the exact-verify cap, dedup, and top_k are all monotone
+/// in the threshold (every match kept at `t` outranks every
+/// match in `[floor, t)`), so the floor run's peak set contains
+/// every direct run's peak set.
+pub fn match_pack_with_threshold(
+    image: &RgbaImage,
+    pack: &TemplatePack,
+    top_k: usize,
+    priors: &PositionPriors,
+    threshold: f32,
+) -> Result<Vec<Match>, MatchError> {
+    if !threshold.is_finite() || threshold <= 0.0 || threshold > 1.0 {
+        return Err(MatchError::Threshold(threshold));
+    }
+    match_pack_inner(image, pack, top_k, priors, Some(threshold))
+}
+
+fn match_pack_inner(
+    image: &RgbaImage,
+    pack: &TemplatePack,
+    top_k: usize,
+    priors: &PositionPriors,
+    threshold_override: Option<f32>,
+) -> Result<Vec<Match>, MatchError> {
     if image.width() == 0 || image.height() == 0 {
         return Err(MatchError::EmptyImage(image.width(), image.height()));
     }
@@ -337,7 +393,7 @@ pub fn match_pack_with_priors(
 
     let mut matches = Vec::new();
     for template in &pack.templates {
-        let threshold = template.params.match_threshold;
+        let threshold = threshold_override.unwrap_or(template.params.match_threshold);
         let mut found = Vec::new();
         for &s in &template.params.scales {
             // Coarse sweep at this template scale.
@@ -985,5 +1041,97 @@ mod tests {
         let a = match_pack_with_priors(&img, &pack, 3, &priors).expect("match runs");
         let b = match_pack_with_priors(&img, &pack, 3, &priors).expect("match runs");
         assert_eq!(a, b, "priors must not break determinism");
+    }
+
+    #[test]
+    fn threshold_override_rescues_below_pack_threshold() {
+        // P2-040: the occluded corner badge scores raw ~0.78 —
+        // below the pack's 0.80, above a 0.75 override. Priors
+        // disabled, so only the override can rescue it.
+        let pack = single_pack(&prod_pack(), "badge-ai");
+        let template = &pack.templates[0];
+        let off = PositionPriors::disabled();
+        let mut img = background(512, 288);
+        occluded_paste(&mut img, &template.image, 352, 168, 0.1);
+        assert!(
+            match_pack_with_threshold(&img, &pack, 3, &off, 0.80)
+                .expect("match runs")
+                .is_empty(),
+            "0.80 override must drop the occluded paste"
+        );
+        let found = match_pack_with_threshold(&img, &pack, 3, &off, 0.75).expect("match runs");
+        assert_eq!(
+            found.len(),
+            1,
+            "0.75 override must rescue it, got {found:?}"
+        );
+        let m = &found[0];
+        assert!(m.score > 0.75 && m.score < 0.80, "raw score {}", m.score);
+        assert_eq!(m.prior_boost, 0.0, "priors are disabled");
+    }
+
+    #[test]
+    fn threshold_override_above_raw_score_drops() {
+        // A clean paste scores > 0.95; an 0.99 override still
+        // keeps it, but the occluded paste (~0.78) is dropped by
+        // a 0.85 override.
+        let pack = single_pack(&prod_pack(), "badge-ai");
+        let template = &pack.templates[0];
+        let off = PositionPriors::disabled();
+        let mut img = background(512, 288);
+        paste(&mut img, &template.image, 100, 50);
+        let found = match_pack_with_threshold(&img, &pack, 3, &off, 0.99).expect("match runs");
+        assert_eq!(found.len(), 1, "clean paste survives 0.99, got {found:?}");
+        let mut occluded = background(512, 288);
+        occluded_paste(&mut occluded, &template.image, 352, 168, 0.1);
+        assert!(
+            match_pack_with_threshold(&occluded, &pack, 3, &off, 0.85)
+                .expect("match runs")
+                .is_empty(),
+            "0.85 override must drop the occluded paste"
+        );
+    }
+
+    #[test]
+    fn threshold_override_invalid_rejected() {
+        let pack = single_pack(&prod_pack(), "badge-ai");
+        let template = &pack.templates[0];
+        let off = PositionPriors::disabled();
+        let mut img = background(512, 288);
+        paste(&mut img, &template.image, 100, 50);
+        for bad in [0.0f32, -0.1, 1.5, f32::INFINITY] {
+            assert_eq!(
+                match_pack_with_threshold(&img, &pack, 3, &off, bad),
+                Err(MatchError::Threshold(bad)),
+                "override {bad} must be rejected"
+            );
+        }
+        // NaN fails the same check but never equals itself, so
+        // it needs its own assertion (PartialEq cannot compare it).
+        assert!(
+            matches!(match_pack_with_threshold(&img, &pack, 3, &off, f32::NAN),
+                Err(MatchError::Threshold(v)) if v.is_nan())
+        );
+        // Boundary 1.0 is valid (the clean paste scores > 0.95
+        // but below 1.0, so nothing is returned — no error).
+        assert!(match_pack_with_threshold(&img, &pack, 3, &off, 1.0)
+            .expect("match runs")
+            .is_empty());
+    }
+
+    #[test]
+    fn threshold_override_does_not_mutate_pack() {
+        // The override is a what-if probe: the pack's manifest
+        // thresholds stay as configured after the call.
+        let pack = single_pack(&prod_pack(), "badge-ai");
+        let template = &pack.templates[0];
+        let off = PositionPriors::disabled();
+        let mut img = background(512, 288);
+        paste(&mut img, &template.image, 100, 50);
+        match_pack_with_threshold(&img, &pack, 3, &off, 0.50).expect("match runs");
+        assert_eq!(
+            pack.templates[0].params.match_threshold, 0.8,
+            "pack threshold must stay 0.80 after an override run"
+        );
     }
 }

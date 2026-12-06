@@ -293,6 +293,19 @@ eval-overlay:
 eval-overlay-json:
     cargo run -q -p detag-engine --bin pf-eval -- --overlay --json
 
+# Threshold tuning harness (P2-040, ADR-0103): regenerates the
+# committed tables docs/eval/threshold-tuning-p2-040.md from the
+# synthetic sets (badge NCC sweep + overlay sweep). No pass/fail
+# gate — the numbers are the measurement; the harness recommends
+# thresholds, it does not apply them. Takes ~6 min (one floor
+# matcher pass per fixture).
+eval-tune:
+    cargo run -q -p detag-engine --bin pf-eval -- --tune > docs/eval/threshold-tuning-p2-040.md
+
+# Same tuning sweep as machine-readable JSON (P2-040).
+eval-tune-json:
+    cargo run -q -p detag-engine --bin pf-eval -- --tune --json
+
 # Regenerate the committed OpenAPI document from code (P0-067).
 # The spec is generated, never hand-edited: `just openapi-check`
 # (CI) fails when this file drifts from the code.
