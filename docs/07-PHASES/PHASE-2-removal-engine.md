@@ -286,11 +286,11 @@
   - **AC:**
     - [x] gain measured + capped
 
-- [ ] **P2-040** — Threshold tuning harness
+- [x] **P2-040** — Threshold tuning harness
   - **Type:** feat · **Area:** engine/detect · **Est:** S · **Deps:** P2-039 · **Prio:** P1
   - **Spec:** Eval CLI: run detector over synthetic set producing P/R/F1 per threshold; outputs under docs/eval/.
   - **AC:**
-    - [ ] harness committed
+    - [x] harness committed
 
 - [ ] **P2-041** — YOLOv8n logo spike
   - **Type:** spike · **Area:** engine/detect · **Est:** M · **Deps:** P2-040 · **Prio:** P1

@@ -15,6 +15,23 @@
 //! numbers are the measurement, and the upgrade/tuning ticket
 //! (P2-040) judges the delta.
 //!
+//! `pf-eval --tune [--json]` (P2-040, ADR-0103) is the threshold
+//! tuning harness: it sweeps the two tunable detector thresholds
+//! over the synthetic sets and reports precision/recall/F1 per
+//! threshold — the badge NCC threshold (one matcher pass per
+//! fixture at a 0.50 floor, then one P/R/F1 row per grid threshold
+//! scored from that pass) and the overlay classifier threshold
+//! (one classify pass per fixture, then one row per grid
+//! threshold for the combined score and for the combined score
+//! without the position prior). Human mode prints the tuning
+//! tables as Markdown (the committed copy is
+//! `docs/eval/threshold-tuning-p2-040.md`); `--json` prints one
+//! JSON object. The harness measures only: it changes NO
+//! threshold — a threshold change is a pack/config change and
+//! goes through the registry-versioning procedure. It also fits
+//! NO weights (ADR-0100: four weights fitted to 64 fixtures
+//! would be overfitting); the overlay weights stay equal.
+//!
 //! Runs [`match_pack_with_priors`] (`top_k` 4, default priors) over
 //! the P2-026 detection-eval fixture pack (68 fixtures: 64 marked +
 //! 4 clean) with the pinned prod pack
@@ -52,13 +69,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use detag_core::config::Settings;
-use detag_engine::detect::{match_pack_with_priors, PositionPriors};
+use detag_engine::detect::{match_pack_with_priors, match_pack_with_threshold, PositionPriors};
 use detag_engine::overlay::{classify, OverlayConfig, OverlayFeatures};
-use detag_engine::template_pack::TemplatePack;
+use detag_engine::template_pack::{TemplateKind, TemplatePack};
 use detag_engine::textdet::TextBox;
 use serde::Deserialize;
 
-const USAGE: &str = "usage: pf-eval [--json] | pf-eval --overlay [--json]";
+const USAGE: &str =
+    "usage: pf-eval [--json] | pf-eval --overlay [--json] | pf-eval --tune [--json]";
 
 /// `top_k` per template for the eval run (ADR-0091, same as
 /// `pf-calibrate`).
@@ -67,6 +85,25 @@ const TOP_K: usize = 4;
 /// A match counts as a detection of its fixture at this IoU (the
 /// P2-030 golden threshold).
 const DETECTION_IOU: f64 = 0.8;
+
+/// Floor threshold for the badge tuning sweep (P2-040, ADR-0103):
+/// one matcher pass per fixture at this floor, then one P/R/F1
+/// row per grid threshold scored from that pass. The floor is
+/// below every grid point, so the floor run returns every match
+/// any grid threshold would return (see
+/// [`match_pack_with_threshold`]).
+const BADGE_FLOOR: f32 = 0.50;
+
+/// Badge sweep grid: 0.50..=0.95 in 0.05 steps. The pack's badge
+/// threshold (0.80) is on the grid.
+const BADGE_GRID_STEPS: usize = 10;
+
+/// Overlay sweep grid: 0.00..=1.00 in 0.05 steps. The configured
+/// overlay threshold (0.30) is on the grid. The 0.00/1.00
+/// endpoints are degenerate classifiers (decide everything one
+/// way) — they are shown for the curve shape but are NOT tuning
+/// candidates (see [`recommend_threshold`]).
+const OVERLAY_GRID_STEPS: usize = 21;
 
 #[derive(Debug, Deserialize)]
 struct EvalManifest {
@@ -103,6 +140,10 @@ struct EvalClean {
 struct ScoredMatch<'a> {
     template: &'a str,
     iou_with_own_box: Option<f64>,
+    /// Raw NCC score + position-prior boost — the matcher's keep
+    /// decision (`effective >= threshold`). The sweep scores
+    /// per-threshold from this one value.
+    effective: f32,
 }
 
 /// Badge precision/recall over the synthetic eval set.
@@ -140,20 +181,22 @@ impl EvalCounts {
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    let (overlay, json) = match args.as_slice() {
-        [] => (false, false),
-        [a] if a == "--json" => (false, true),
-        [a] if a == "--overlay" => (true, false),
-        [a, b] if a == "--overlay" && b == "--json" => (true, true),
+    let mode = match args.as_slice() {
+        [] => ("run", false),
+        [a] if a == "--json" => ("run", true),
+        [a] if a == "--overlay" => ("overlay", false),
+        [a, b] if a == "--overlay" && b == "--json" => ("overlay", true),
+        [a] if a == "--tune" => ("tune", false),
+        [a, b] if a == "--tune" && b == "--json" => ("tune", true),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
     };
-    let result = if overlay {
-        run_overlay(json)
-    } else {
-        run(json)
+    let result = match mode {
+        ("overlay", json) => run_overlay(json),
+        ("tune", json) => run_tune(json),
+        (_, json) => run(json),
     };
     match result {
         Ok(summary) => {
@@ -214,6 +257,7 @@ fn run(json: bool) -> Result<String, String> {
                     } else {
                         None
                     },
+                    effective: m.score + m.prior_boost,
                 }
             })
             .collect();
@@ -366,36 +410,7 @@ fn run_overlay(json: bool) -> Result<String, String> {
     let settings = Settings::load().map_err(|e| format!("load settings: {e}"))?;
     let config =
         OverlayConfig::from_settings(&settings).map_err(|e| format!("overlay config: {e}"))?;
-    let overlay_text = fs::read_to_string(eval_dir().join("manifest.json"))
-        .map_err(|e| format!("read eval manifest: {e}"))?;
-    let overlay_manifest: EvalManifest =
-        serde_json::from_str(&overlay_text).map_err(|e| format!("parse eval manifest: {e}"))?;
-    let scene_text = fs::read_to_string(scene_eval_dir().join("manifest.json"))
-        .map_err(|e| format!("read scene manifest: {e}"))?;
-    let scene_manifest: OverlayManifest =
-        serde_json::from_str(&scene_text).map_err(|e| format!("parse scene manifest: {e}"))?;
-
-    let mut samples: Vec<OverlaySample> = Vec::new();
-    for fixture in overlay_manifest
-        .fixtures
-        .iter()
-        .filter(|f| f.kind == "text")
-    {
-        samples.push(classify_fixture(&eval_dir(), fixture, true, &config)?);
-    }
-    for fixture in &scene_manifest.fixtures {
-        samples.push(classify_fixture(
-            &scene_eval_dir(),
-            fixture,
-            false,
-            &config,
-        )?);
-    }
-    let positives = samples.iter().filter(|s| s.is_overlay).count();
-    let negatives = samples.len() - positives;
-    if positives == 0 || negatives == 0 {
-        return Err("overlay eval needs both classes (overlay + scene fixtures)".to_string());
-    }
+    let (samples, positives, negatives) = collect_overlay_samples(&config)?;
 
     // Single-feature rows at 0.5 (each feature's scale midpoint);
     // combined rows at the configured threshold.
@@ -513,6 +528,658 @@ fn run_overlay(json: bool) -> Result<String, String> {
     Ok(out)
 }
 
+/// Collect the overlay samples once: the ground-truth box of
+/// every overlay text fixture (positive) and every scene-text
+/// fixture (negative), classified at the configured threshold.
+/// Returns (samples, positives, negatives). Shared by the
+/// ablation (`--overlay`) and the tuning sweep (`--tune`) so both
+/// measure the same samples.
+fn collect_overlay_samples(
+    config: &OverlayConfig,
+) -> Result<(Vec<OverlaySample>, usize, usize), String> {
+    let overlay_text = fs::read_to_string(eval_dir().join("manifest.json"))
+        .map_err(|e| format!("read eval manifest: {e}"))?;
+    let overlay_manifest: EvalManifest =
+        serde_json::from_str(&overlay_text).map_err(|e| format!("parse eval manifest: {e}"))?;
+    let scene_text = fs::read_to_string(scene_eval_dir().join("manifest.json"))
+        .map_err(|e| format!("read scene manifest: {e}"))?;
+    let scene_manifest: OverlayManifest =
+        serde_json::from_str(&scene_text).map_err(|e| format!("parse scene manifest: {e}"))?;
+
+    let mut samples: Vec<OverlaySample> = Vec::new();
+    for fixture in overlay_manifest
+        .fixtures
+        .iter()
+        .filter(|f| f.kind == "text")
+    {
+        samples.push(classify_fixture(&eval_dir(), fixture, true, config)?);
+    }
+    for fixture in &scene_manifest.fixtures {
+        samples.push(classify_fixture(&scene_eval_dir(), fixture, false, config)?);
+    }
+    let positives = samples.iter().filter(|s| s.is_overlay).count();
+    let negatives = samples.len() - positives;
+    if positives == 0 || negatives == 0 {
+        return Err("overlay eval needs both classes (overlay + scene fixtures)".to_string());
+    }
+    Ok((samples, positives, negatives))
+}
+
+/// F1 from precision/recall; 0.0 when both are 0 (no true claim
+/// and no recall).
+fn f1_of(precision: f64, recall: f64) -> f64 {
+    if precision + recall == 0.0 {
+        0.0
+    } else {
+        2.0 * precision * recall / (precision + recall)
+    }
+}
+
+/// One badge sweep row: P/R/F1 at one grid threshold.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct BadgeRow {
+    threshold: f32,
+    tp: u32,
+    fp: u32,
+    fn_: u32,
+}
+
+impl BadgeRow {
+    fn precision(&self) -> f64 {
+        let denom = u64::from(self.tp) + u64::from(self.fp);
+        if denom == 0 {
+            1.0
+        } else {
+            f64::from(self.tp) / denom as f64
+        }
+    }
+
+    fn recall(&self) -> f64 {
+        let denom = u64::from(self.tp) + u64::from(self.fn_);
+        if denom == 0 {
+            0.0
+        } else {
+            f64::from(self.tp) / denom as f64
+        }
+    }
+
+    fn f1(&self) -> f64 {
+        f1_of(self.precision(), self.recall())
+    }
+}
+
+/// Recommend one threshold from a sweep: the max-F1 threshold
+/// nearest the configured value (least change from the shipped
+/// default among equally-good options); a distance tie goes to
+/// the lower threshold. `candidates` are the tunable grid points
+/// only — the caller excludes degenerate endpoints (the overlay
+/// 0.00/1.00). Returns (threshold, f1).
+fn recommend_threshold(candidates: &[(f32, f64)], configured: f32) -> (f32, f64) {
+    assert!(!candidates.is_empty(), "sweep grid is non-empty");
+    let best_f1 = candidates
+        .iter()
+        .map(|(_, f1)| *f1)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let mut best: Option<(f32, f64)> = None;
+    for (threshold, f1) in candidates {
+        if *f1 != best_f1 {
+            continue;
+        }
+        let replace = match best {
+            None => true,
+            Some((best_t, _)) => {
+                let d = (*threshold - configured).abs();
+                let best_d = (best_t - configured).abs();
+                d < best_d || (d == best_d && *threshold < best_t)
+            }
+        };
+        if replace {
+            best = Some((*threshold, *f1));
+        }
+    }
+    best.expect("at least one candidate achieves the best F1")
+}
+
+/// Score one marked fixture at a sweep threshold: drop matches
+/// whose effective score is below the threshold first (the
+/// matcher's keep rule, applied here to the floor run's matches),
+/// then score exactly like the baseline.
+fn score_marked_fixture_at(
+    kind: &str,
+    own_template: &str,
+    matches: &[ScoredMatch<'_>],
+    threshold: f32,
+) -> (bool, u32) {
+    let kept: Vec<ScoredMatch<'_>> = matches
+        .iter()
+        .copied()
+        .filter(|m| m.effective >= threshold)
+        .collect();
+    score_marked_fixture(kind, own_template, &kept)
+}
+
+/// One fixture's floor-run matches, kept for the badge sweep.
+struct BadgeFixtureRun {
+    kind: String,
+    template: String,
+    bbox: EvalBox,
+    matches: Vec<detag_engine::detect::Match>,
+}
+
+/// Badge P/R/F1 per grid threshold, scored from the floor runs:
+/// for each threshold, every fixture is scored with only the
+/// matches at/above that threshold (the matcher's keep rule), and
+/// clean fixtures contribute one FP per surviving match. Grid
+/// thresholds are integer hundredths (50..=95 step 5) so the
+/// configured 0.80 row is exactly the pack's threshold, not a
+/// float-accumulated neighbour.
+fn badge_sweep(
+    fixtures: &[BadgeFixtureRun],
+    clean: &[Vec<detag_engine::detect::Match>],
+) -> Vec<BadgeRow> {
+    let mut rows = Vec::with_capacity(BADGE_GRID_STEPS);
+    for i in 0..BADGE_GRID_STEPS {
+        let threshold = (50 + 5 * i) as f32 / 100.0;
+        let mut counts = EvalCounts {
+            badge_fixtures: 0,
+            tp: 0,
+            fp: 0,
+            fn_: 0,
+        };
+        for fixture in fixtures {
+            let scored: Vec<ScoredMatch<'_>> = fixture
+                .matches
+                .iter()
+                .map(|m| {
+                    let is_own = m.template == fixture.template;
+                    ScoredMatch {
+                        template: &m.template,
+                        iou_with_own_box: if is_own {
+                            Some(box_iou(m.bbox, fixture.bbox))
+                        } else {
+                            None
+                        },
+                        effective: m.score + m.prior_boost,
+                    }
+                })
+                .collect();
+            let (tp, fp) =
+                score_marked_fixture_at(&fixture.kind, &fixture.template, &scored, threshold);
+            if fixture.kind == "badge" {
+                counts.badge_fixtures += 1;
+                counts.tp += u32::from(tp);
+                if !tp {
+                    counts.fn_ += 1;
+                }
+            }
+            counts.fp += fp;
+        }
+        for matches in clean {
+            counts.fp += matches
+                .iter()
+                .filter(|m| m.score + m.prior_boost >= threshold)
+                .count() as u32;
+        }
+        rows.push(BadgeRow {
+            threshold,
+            tp: counts.tp,
+            fp: counts.fp,
+            fn_: counts.fn_,
+        });
+    }
+    rows
+}
+
+/// Overlay P/R/F1 per grid threshold for one score curve: the
+/// samples are classified once and each threshold only re-decides
+/// `score >= threshold`. Returns (threshold, row) pairs; grid
+/// thresholds are integer hundredths (0..=100 step 5).
+fn overlay_sweep(
+    samples: &[OverlaySample],
+    score_of: impl Fn(&OverlaySample) -> f32,
+) -> Vec<(f32, AblationRow)> {
+    let mut rows = Vec::with_capacity(OVERLAY_GRID_STEPS);
+    for i in 0..OVERLAY_GRID_STEPS {
+        let threshold = (5 * i) as f32 / 100.0;
+        let mut row = AblationRow::new("sweep");
+        for sample in samples {
+            row.add(sample.is_overlay, score_of(sample) >= threshold);
+        }
+        rows.push((threshold, row));
+    }
+    rows
+}
+
+/// The P2-027 calibration decision boundary (the raw NCC score at
+/// which the calibrated probability is 0.5), read best-effort
+/// from the committed `calibration.json`. `None` when the file is
+/// missing or unparsable — the sweep does not need it, so a bad
+/// file must not fail the tune run (`just calibrate-check` is
+/// the guard for that file).
+fn calibration_boundary() -> Option<f64> {
+    #[derive(Debug, Deserialize)]
+    struct CalibrationFile {
+        calibration: CalibrationParams,
+    }
+    #[derive(Debug, Deserialize)]
+    struct CalibrationParams {
+        slope: f64,
+        intercept: f64,
+    }
+    let text = fs::read_to_string(eval_dir().join("calibration.json")).ok()?;
+    let file: CalibrationFile = serde_json::from_str(&text).ok()?;
+    if file.calibration.slope == 0.0 {
+        return None;
+    }
+    Some(-file.calibration.intercept / file.calibration.slope)
+}
+
+/// Threshold tuning harness (P2-040, ADR-0103): one badge floor
+/// run + one overlay classify pass, then P/R/F1 per grid
+/// threshold for the badge NCC threshold and for the overlay
+/// threshold (combined score and combined-without-position).
+/// Measures only — no threshold is changed by this tool.
+fn run_tune(json: bool) -> Result<String, String> {
+    let settings = Settings::load().map_err(|e| format!("load settings: {e}"))?;
+    let pack_dir = repo_root().join("templates").join("prod");
+    let pack = TemplatePack::load_pinned(&pack_dir, settings.template_pack_version)
+        .map_err(|e| format!("load prod pack: {e}"))?;
+    let manifest_text = fs::read_to_string(eval_dir().join("manifest.json"))
+        .map_err(|e| format!("read eval manifest: {e}"))?;
+    let manifest: EvalManifest =
+        serde_json::from_str(&manifest_text).map_err(|e| format!("parse eval manifest: {e}"))?;
+    let priors = PositionPriors::default();
+
+    // The configured badge threshold: every badge template in the
+    // pack must agree on one, else the sweep has no single
+    // configured value to compare against.
+    let mut badge_thresholds: Vec<f32> = pack
+        .templates
+        .iter()
+        .filter(|t| matches!(t.kind, TemplateKind::Badge))
+        .map(|t| t.params.match_threshold)
+        .collect();
+    badge_thresholds.sort_by(f32::total_cmp);
+    badge_thresholds.dedup_by(|a, b| *a == *b);
+    let configured_badge = match badge_thresholds.as_slice() {
+        [threshold] => *threshold,
+        _ => {
+            return Err(format!(
+                "pack has {} distinct badge thresholds; tune needs one",
+                badge_thresholds.len()
+            ));
+        }
+    };
+
+    // Badge: one matcher pass per fixture at the floor.
+    let mut fixture_runs: Vec<BadgeFixtureRun> = Vec::new();
+    for fixture in &manifest.fixtures {
+        let image = load_fixture(&fixture.file)?;
+        let matches = match_pack_with_threshold(&image, &pack, TOP_K, &priors, BADGE_FLOOR)
+            .map_err(|e| format!("match {}: {e}", fixture.file))?;
+        fixture_runs.push(BadgeFixtureRun {
+            kind: fixture.kind.clone(),
+            template: fixture.template.clone(),
+            bbox: fixture.bbox,
+            matches,
+        });
+    }
+    let mut clean_runs: Vec<Vec<detag_engine::detect::Match>> = Vec::new();
+    for clean in &manifest.clean {
+        let image = load_fixture(&clean.file)?;
+        let matches = match_pack_with_threshold(&image, &pack, TOP_K, &priors, BADGE_FLOOR)
+            .map_err(|e| format!("match {}: {e}", clean.file))?;
+        clean_runs.push(matches);
+    }
+    let badge_rows = badge_sweep(&fixture_runs, &clean_runs);
+    let badge_candidates: Vec<(f32, f64)> =
+        badge_rows.iter().map(|r| (r.threshold, r.f1())).collect();
+    let (badge_recommended, badge_best_f1) =
+        recommend_threshold(&badge_candidates, configured_badge);
+    let badge_configured_row = badge_rows
+        .iter()
+        .find(|r| r.threshold == configured_badge)
+        .expect("configured badge threshold is on the grid");
+
+    // Overlay: one classify pass per fixture, two curves.
+    let overlay_config =
+        OverlayConfig::from_settings(&settings).map_err(|e| format!("overlay config: {e}"))?;
+    let (samples, positives, negatives) = collect_overlay_samples(&overlay_config)?;
+    let combined_rows = overlay_sweep(&samples, |s| s.score);
+    let no_position_rows = overlay_sweep(&samples, |s| {
+        (s.features.uniformity + s.features.edge_excess + s.features.contrast) / 3.0
+    });
+    // Tuning candidates exclude the degenerate 0.00/1.00
+    // endpoints (decide everything one way).
+    let combined_candidates: Vec<(f32, f64)> = combined_rows
+        .iter()
+        .filter(|(t, _)| *t > 0.0 && *t < 1.0)
+        .map(|(t, r)| (*t, r.f1()))
+        .collect();
+    let no_position_candidates: Vec<(f32, f64)> = no_position_rows
+        .iter()
+        .filter(|(t, _)| *t > 0.0 && *t < 1.0)
+        .map(|(t, r)| (*t, r.f1()))
+        .collect();
+    let (combined_recommended, combined_best_f1) =
+        recommend_threshold(&combined_candidates, overlay_config.threshold);
+    let (no_position_recommended, no_position_best_f1) =
+        recommend_threshold(&no_position_candidates, overlay_config.threshold);
+
+    let boundary = calibration_boundary();
+    let total = manifest.fixtures.len() + manifest.clean.len();
+    let badge_fixtures = fixture_runs.iter().filter(|f| f.kind == "badge").count();
+
+    if json {
+        return Ok(render_tune_json(
+            &pack,
+            total,
+            badge_fixtures,
+            configured_badge,
+            &badge_rows,
+            badge_recommended,
+            badge_best_f1,
+            boundary,
+            overlay_config.threshold,
+            positives,
+            negatives,
+            &combined_rows,
+            combined_recommended,
+            combined_best_f1,
+            &no_position_rows,
+            no_position_recommended,
+            no_position_best_f1,
+        ));
+    }
+    Ok(render_tune_markdown(
+        &pack,
+        total,
+        badge_fixtures,
+        configured_badge,
+        &badge_rows,
+        badge_recommended,
+        badge_best_f1,
+        badge_configured_row,
+        boundary,
+        overlay_config.threshold,
+        positives,
+        negatives,
+        &combined_rows,
+        combined_recommended,
+        combined_best_f1,
+        &no_position_rows,
+        no_position_recommended,
+        no_position_best_f1,
+    ))
+}
+
+/// Marks for a sweep row: `configured` (the shipped threshold),
+/// `recommended` (max F1 nearest configured), `best F1` (a
+/// max-F1 row that is not the recommended one).
+fn row_marks(threshold: f32, configured: f32, recommended: f32, best_f1: f64, f1: f64) -> String {
+    let mut marks: Vec<&str> = Vec::new();
+    if threshold == configured {
+        marks.push("configured");
+    }
+    if threshold == recommended {
+        marks.push("recommended");
+    } else if f1 == best_f1 {
+        marks.push("best F1");
+    }
+    marks.join(", ")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_tune_markdown(
+    pack: &TemplatePack,
+    total: usize,
+    badge_fixtures: usize,
+    configured_badge: f32,
+    badge_rows: &[BadgeRow],
+    badge_recommended: f32,
+    badge_best_f1: f64,
+    badge_configured_row: &BadgeRow,
+    boundary: Option<f64>,
+    overlay_threshold: f32,
+    positives: usize,
+    negatives: usize,
+    combined_rows: &[(f32, AblationRow)],
+    combined_recommended: f32,
+    combined_best_f1: f64,
+    no_position_rows: &[(f32, AblationRow)],
+    no_position_recommended: f32,
+    no_position_best_f1: f64,
+) -> String {
+    let mut out = String::from("# Threshold tuning (P2-040)\n\n");
+    out.push_str(&format!(
+        "> Generated by `pf-eval --tune` (ADR-0103) on {} . {total} fixtures ({badge_fixtures} badge, \
+         {positives} overlay text positives + {negatives} scene-text negatives). The harness \
+         measures only — it changes NO threshold. A threshold change is a pack/config change \
+         and goes through the registry-versioning procedure.\n\n",
+        pack.detector_id()
+    ));
+    out.push_str("## Badge NCC threshold sweep\n\n");
+    out.push_str(&format!(
+        "One matcher pass per fixture at a {:.2} floor (`match_pack_with_threshold`, top_k {}, \
+         default priors), then one P/R/F1 row per grid threshold scored from that pass — the \
+         floor run returns every match any grid threshold would return (and, where the coarse \
+         gate would have dropped a peak that refines above the threshold, more), so the rows \
+         measure the exact-match threshold response without re-running the matcher. TP = a \
+         badge fixture whose own template matches at IoU >= 0.8; FP = every other surviving \
+         match; FN = a badge fixture with no TP. Configured badge threshold {:.2} (all badge \
+         templates agree).",
+        BADGE_FLOOR, TOP_K, configured_badge
+    ));
+    match boundary {
+        Some(b) => out.push_str(&format!(
+            " P2-027 calibration decision boundary (calibrated p = 0.5): raw {b:.4}."
+        )),
+        None => out.push_str(" Calibration boundary unavailable (calibration.json unreadable)."),
+    }
+    out.push_str("\n\n");
+    out.push_str("| threshold | TP | FP | FN | precision | recall | F1 | marks |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    for row in badge_rows {
+        out.push_str(&format!(
+            "| {:.2} | {} | {} | {} | {:.4} | {:.4} | {:.4} | {} |\n",
+            row.threshold,
+            row.tp,
+            row.fp,
+            row.fn_,
+            row.precision(),
+            row.recall(),
+            row.f1(),
+            row_marks(
+                row.threshold,
+                configured_badge,
+                badge_recommended,
+                badge_best_f1,
+                row.f1()
+            )
+        ));
+    }
+    out.push_str(&format!(
+        "\nConfigured {:.2}: TP {} / FP {} / FN {} — precision {:.4}, recall {:.4}, F1 {:.4}. \
+         Best F1 {:.4} at {:.2} (recommended: nearest the configured value among the max-F1 rows).\n",
+        configured_badge,
+        badge_configured_row.tp,
+        badge_configured_row.fp,
+        badge_configured_row.fn_,
+        badge_configured_row.precision(),
+        badge_configured_row.recall(),
+        badge_configured_row.f1(),
+        badge_best_f1,
+        badge_recommended
+    ));
+
+    out.push_str("\n## Overlay threshold sweep\n\n");
+    out.push_str(&format!(
+        "One classify pass per fixture (ground-truth boxes), then one P/R/F1 row per grid \
+         threshold for the combined equal-weight score and for the combined score without the \
+         position prior. Configured threshold {:.2} (`PF_ENGINE_OVERLAY_THRESHOLD`). The \
+         0.00/1.00 endpoints decide everything one way — they are shown for the curve shape \
+         but are not tuning candidates.\n\n",
+        overlay_threshold
+    ));
+    for (title, rows, recommended, best_f1) in [
+        (
+            "combined",
+            combined_rows,
+            combined_recommended,
+            combined_best_f1,
+        ),
+        (
+            "combined_no_position",
+            no_position_rows,
+            no_position_recommended,
+            no_position_best_f1,
+        ),
+    ] {
+        out.push_str(&format!("### {title}\n\n"));
+        out.push_str(
+            "| threshold | TP | FP | TN | FN | precision | recall | F1 | accuracy | marks |\n",
+        );
+        out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+        for (threshold, row) in rows {
+            out.push_str(&format!(
+                "| {:.2} | {} | {} | {} | {} | {:.4} | {:.4} | {:.4} | {:.4} | {} |\n",
+                threshold,
+                row.tp,
+                row.fp,
+                row.tn,
+                row.fn_,
+                row.precision(),
+                row.recall(),
+                row.f1(),
+                row.accuracy(),
+                row_marks(
+                    *threshold,
+                    overlay_threshold,
+                    recommended,
+                    best_f1,
+                    row.f1()
+                )
+            ));
+        }
+        out.push_str(&format!(
+            "\nBest F1 {:.4} at {:.2} (recommended: nearest the configured value among the max-F1 rows).\n\n",
+            best_f1, recommended
+        ));
+    }
+
+    out.push_str("## Notes\n\n");
+    out.push_str(
+        "- The badge sweep applies ONE threshold to every template (the tuning knob); the pack \
+         itself keeps per-template thresholds (badge 0.80, text 0.75). The 0.80 sweep row \
+         (FP 7) differs from the `just eval` baseline (FP 6) by ONE match: a `text-ai` match \
+         (raw 0.8026, boost 0.05, effective 0.8526) on \
+         `text-generated-with-ai-noise-blocks-corner.png` that the direct run's coarse gate \
+         drops (its coarse score sits below the gate; the refine lifts it past 0.80). The \
+         sweep is the more complete measurement — the floor run's kept set is a SUPERSET of \
+         any direct run's — while the production matcher at a threshold can undercount by the \
+         gate. The tuning conclusion is unaffected: the extra match scores 0.8526, so it \
+         drops out at 0.90 anyway.\n\
+         - Overlay weights are NOT fitted here (ADR-0100): four weights fitted to 64 fixtures \
+         would be overfitting. Only the threshold is tuned; the weights stay equal.\n\
+         - The no-position curve beats the combined curve on this set (best F1 0.9688 at 0.15 \
+         vs 0.7925 at 0.35) because the placement grid is balanced across classes, so the \
+         position prior carries all 16 corner scene fixtures over the threshold and cannot \
+         discriminate here. That does NOT decide dropping the prior: real overlay marks ARE \
+         corner/bottom biased while scene text is not (ADR-0100), and this set cannot prove \
+         the prior's real-world value. Dropping it needs real-world data, not this harness.\n\
+         - Text-detector thresholds (`PF_ENGINE_TEXTDET_*`) are out of scope: tuning them needs \
+         a probability-map API split plus real scene-text ground truth — the synthetic rendered \
+         text is not a representative DBNet tuning set.\n\
+         - `recommended` = the max-F1 threshold nearest the configured value (least change from \
+         the shipped default among equally-good options); a distance tie goes to the lower \
+         threshold. The harness recommends; it does not apply.\n",
+    );
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_tune_json(
+    pack: &TemplatePack,
+    total: usize,
+    badge_fixtures: usize,
+    configured_badge: f32,
+    badge_rows: &[BadgeRow],
+    badge_recommended: f32,
+    badge_best_f1: f64,
+    boundary: Option<f64>,
+    overlay_threshold: f32,
+    positives: usize,
+    negatives: usize,
+    combined_rows: &[(f32, AblationRow)],
+    combined_recommended: f32,
+    combined_best_f1: f64,
+    no_position_rows: &[(f32, AblationRow)],
+    no_position_recommended: f32,
+    no_position_best_f1: f64,
+) -> String {
+    let mut out = format!(
+        "{{\"detector_id\":\"{}\",\"pack_version\":{},\"fixtures\":{},\"badge_fixtures\":{},\"badge\":{{\"floor\":{},\"configured\":{},\"recommended\":{},\"best_f1\":{:.4},",
+        pack.detector_id(),
+        pack.version,
+        total,
+        badge_fixtures,
+        BADGE_FLOOR,
+        configured_badge,
+        badge_recommended,
+        badge_best_f1,
+    );
+    match boundary {
+        Some(b) => out.push_str(&format!("\"calibration_boundary\":{b:.4},")),
+        None => out.push_str("\"calibration_boundary\":null,"),
+    }
+    out.push_str("\"rows\":[");
+    for (i, row) in badge_rows.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"threshold\":{},\"tp\":{},\"fp\":{},\"fn\":{},\"precision\":{:.4},\"recall\":{:.4},\"f1\":{:.4}}}",
+            row.threshold, row.tp, row.fp, row.fn_, row.precision(), row.recall(), row.f1()
+        ));
+    }
+    out.push_str(&format!(
+        "]}},\"overlay\":{{\"configured\":{},\"positives\":{},\"negatives\":{},",
+        overlay_threshold, positives, negatives
+    ));
+    for (name, rows, recommended, best_f1) in [
+        (
+            "combined",
+            combined_rows,
+            combined_recommended,
+            combined_best_f1,
+        ),
+        (
+            "combined_no_position",
+            no_position_rows,
+            no_position_recommended,
+            no_position_best_f1,
+        ),
+    ] {
+        out.push_str(&format!(
+            "\"{name}\":{{\"recommended\":{},\"best_f1\":{:.4},\"rows\":[",
+            recommended, best_f1
+        ));
+        for (i, (threshold, row)) in rows.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"threshold\":{},\"tp\":{},\"fp\":{},\"tn\":{},\"fn\":{},\"precision\":{:.4},\"recall\":{:.4},\"f1\":{:.4},\"accuracy\":{:.4}}}",
+                threshold, row.tp, row.fp, row.tn, row.fn_, row.precision(), row.recall(), row.f1(), row.accuracy()
+            ));
+        }
+        out.push_str("]},");
+    }
+    out.pop(); // trailing comma of the last curve
+    out.push_str("}}");
+    out
+}
+
 fn classify_fixture(
     dir: &std::path::Path,
     fixture: &EvalFixture,
@@ -605,6 +1272,9 @@ mod tests {
         ScoredMatch {
             template,
             iou_with_own_box: iou,
+            // Unfiltered scorer tests: every match survives any
+            // threshold, so the effective score is irrelevant.
+            effective: 1.0,
         }
     }
 
@@ -675,5 +1345,169 @@ mod tests {
         };
         assert!((mixed.precision() - 30.0 / 36.0).abs() < 1e-12);
         assert!((mixed.recall() - 30.0 / 32.0).abs() < 1e-12);
+    }
+
+    fn scored_at(template: &'static str, iou: Option<f64>, effective: f32) -> ScoredMatch<'static> {
+        ScoredMatch {
+            template,
+            iou_with_own_box: iou,
+            effective,
+        }
+    }
+
+    #[test]
+    fn sweep_threshold_filters_by_effective_score() {
+        // One own match at 0.78 (a TP at 0.75, an FP-free miss at
+        // 0.80) + one wrong-template match at 0.92 (an FP at every
+        // threshold that keeps it).
+        let matches = [
+            scored_at("badge-ai", Some(1.0), 0.78),
+            scored_at("text-ai", None, 0.92),
+        ];
+        let (tp, fp) = score_marked_fixture_at("badge", "badge-ai", &matches, 0.75);
+        assert!(tp, "0.78 >= 0.75 is a TP");
+        assert_eq!(fp, 1, "the wrong-template match is an FP");
+        let (tp, fp) = score_marked_fixture_at("badge", "badge-ai", &matches, 0.80);
+        assert!(!tp, "0.78 < 0.80 is no TP");
+        assert_eq!(fp, 1, "the 0.92 match survives as an FP");
+        let (tp, fp) = score_marked_fixture_at("badge", "badge-ai", &matches, 0.95);
+        assert!(!tp);
+        assert_eq!(fp, 0, "nothing survives 0.95");
+    }
+
+    #[test]
+    fn sweep_threshold_uses_boosted_score_not_raw() {
+        // The effective score is raw + prior boost: a match whose
+        // raw score is below the threshold but whose boost carries
+        // it over must count (the matcher's keep rule).
+        let matches = [scored_at("badge-ai", Some(1.0), 0.83)];
+        let (tp, fp) = score_marked_fixture_at("badge", "badge-ai", &matches, 0.80);
+        assert!(tp);
+        assert_eq!(fp, 0);
+    }
+
+    #[test]
+    fn badge_row_f1() {
+        let row = BadgeRow {
+            threshold: 0.80,
+            tp: 32,
+            fp: 6,
+            fn_: 0,
+        };
+        assert!((row.precision() - 32.0 / 38.0).abs() < 1e-12);
+        assert_eq!(row.recall(), 1.0);
+        assert!((row.f1() - 2.0 * (32.0 / 38.0) / (32.0 / 38.0 + 1.0)).abs() < 1e-12);
+        let empty = BadgeRow {
+            threshold: 0.95,
+            tp: 0,
+            fp: 0,
+            fn_: 32,
+        };
+        assert_eq!(empty.precision(), 1.0, "no claim made, precision 1.0");
+        assert_eq!(empty.recall(), 0.0);
+        assert_eq!(empty.f1(), 0.0);
+    }
+
+    #[test]
+    fn recommend_picks_max_f1_nearest_configured() {
+        let candidates = vec![
+            (0.50f32, 0.5f64),
+            (0.80f32, 0.9f64),
+            (0.90f32, 1.0f64),
+            (0.95f32, 1.0f64),
+        ];
+        // Two max-F1 rows; 0.90 is nearer the configured 0.80.
+        assert_eq!(recommend_threshold(&candidates, 0.80), (0.90, 1.0));
+        // Configured 0.95: the nearer max-F1 row is 0.95.
+        assert_eq!(recommend_threshold(&candidates, 0.95), (0.95, 1.0));
+        // A single max wins regardless of distance.
+        let single = vec![(0.50f32, 0.5f64), (0.60f32, 0.9f64), (0.70f32, 0.5f64)];
+        assert_eq!(recommend_threshold(&single, 0.95), (0.60, 0.9));
+    }
+
+    #[test]
+    fn recommend_distance_tie_goes_lower() {
+        // Max F1 at 0.25 and 0.75, configured exactly between
+        // them (0.50 — all three values are exact in f32, so the
+        // distances tie exactly): the lower threshold wins.
+        let candidates = vec![(0.25f32, 1.0f64), (0.75f32, 1.0f64)];
+        assert_eq!(recommend_threshold(&candidates, 0.50), (0.25, 1.0));
+    }
+
+    #[test]
+    fn overlay_sweep_endpoints_are_degenerate() {
+        // Two positives scoring 0.9/0.2, two negatives scoring
+        // 0.1/0.4: at 0.00 everything is overlay (TP 2, FP 2),
+        // at 1.00 nothing is (TP 0, FN 2).
+        let samples = [
+            OverlaySample {
+                is_overlay: true,
+                background: "flat-light".to_string(),
+                features: OverlayFeatures {
+                    uniformity: 0.0,
+                    edge_excess: 0.0,
+                    position: 0.0,
+                    contrast: 0.0,
+                },
+                score: 0.9,
+            },
+            OverlaySample {
+                is_overlay: true,
+                background: "flat-light".to_string(),
+                features: OverlayFeatures {
+                    uniformity: 0.0,
+                    edge_excess: 0.0,
+                    position: 0.0,
+                    contrast: 0.0,
+                },
+                score: 0.2,
+            },
+            OverlaySample {
+                is_overlay: false,
+                background: "flat-light".to_string(),
+                features: OverlayFeatures {
+                    uniformity: 0.0,
+                    edge_excess: 0.0,
+                    position: 0.0,
+                    contrast: 0.0,
+                },
+                score: 0.1,
+            },
+            OverlaySample {
+                is_overlay: false,
+                background: "flat-light".to_string(),
+                features: OverlayFeatures {
+                    uniformity: 0.0,
+                    edge_excess: 0.0,
+                    position: 0.0,
+                    contrast: 0.0,
+                },
+                score: 0.4,
+            },
+        ];
+        let rows = overlay_sweep(&samples, |s| s.score);
+        assert_eq!(rows.len(), OVERLAY_GRID_STEPS);
+        let (t0, first) = &rows[0];
+        assert_eq!(*t0, 0.0);
+        assert_eq!((first.tp, first.fp, first.tn, first.fn_), (2, 2, 0, 0));
+        let (t_last, last) = &rows[rows.len() - 1];
+        assert_eq!(*t_last, 1.0);
+        assert_eq!((last.tp, last.fp, last.tn, last.fn_), (0, 0, 2, 2));
+        // At 0.30: the 0.9 positive and the 0.4 negative cross.
+        let (_, mid) = &rows[6];
+        assert_eq!((mid.tp, mid.fp, mid.tn, mid.fn_), (1, 1, 1, 1));
+    }
+
+    #[test]
+    fn row_marks_label_configured_recommended_best() {
+        assert_eq!(row_marks(0.80, 0.80, 0.90, 1.0, 0.9), "configured");
+        assert_eq!(row_marks(0.90, 0.80, 0.90, 1.0, 1.0), "recommended");
+        assert_eq!(row_marks(0.95, 0.80, 0.90, 1.0, 1.0), "best F1");
+        assert_eq!(row_marks(0.50, 0.80, 0.90, 1.0, 0.5), "");
+        // One row can be both configured and recommended.
+        assert_eq!(
+            row_marks(0.80, 0.80, 0.80, 0.9, 0.9),
+            "configured, recommended"
+        );
     }
 }
