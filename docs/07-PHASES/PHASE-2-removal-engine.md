@@ -274,11 +274,11 @@
   - **AC:**
     - [x] eval table committed
 
-- [ ] **P2-038** — Detection result schema
+- [x] **P2-038** — Detection result schema
   - **Type:** feat · **Area:** engine/detect · **Est:** S · **Deps:** P2-037 · **Prio:** P1
   - **Spec:** Unified DetectionResult {regions[], pack_version, model_versions, thresholds, timings}; consumed by pipeline + reports; serde snapshots.
   - **AC:**
-    - [ ] schema snapshots locked
+    - [x] schema snapshots locked
 
 - [ ] **P2-039** — Batched inference
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-038 · **Prio:** P1

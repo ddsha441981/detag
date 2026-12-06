@@ -1,0 +1,5 @@
+---
+source: crates/engine/tests/detection_result.rs
+expression: result.to_json()
+---
+"{\"schema_version\":1,\"image_width\":800,\"image_height\":450,\"regions\":[{\"shape\":{\"type\":\"box\",\"x\":312,\"y\":322,\"width\":480,\"height\":120},\"kind\":\"template\",\"confidence\":0.9913125,\"source_model\":\"template-pack-prod-1\"}],\"pack_version\":1,\"model_versions\":{},\"thresholds\":{\"match_thresholds\":{\"badge-ai\":0.8,\"badge-ai-generated\":0.8,\"badge-made-with-ai\":0.8,\"badge-sparkle-ai\":0.8,\"text-ai\":0.75,\"text-ai-generated\":0.75,\"text-generated-with-ai\":0.75,\"text-made-with-ai\":0.75}},\"timings\":{\"match_ms\":100,\"total_ms\":100}}"

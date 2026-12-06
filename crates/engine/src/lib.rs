@@ -5,6 +5,7 @@ pub mod budget;
 pub mod calibration;
 pub mod cli;
 pub mod detect;
+pub mod detection_result;
 pub mod encode;
 pub mod exif;
 pub mod feather;

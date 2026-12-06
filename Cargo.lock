@@ -1771,6 +1771,7 @@ dependencies = [
  "detag-core",
  "image",
  "imageproc",
+ "insta",
  "kamadak-exif",
  "ort",
  "reqwest",

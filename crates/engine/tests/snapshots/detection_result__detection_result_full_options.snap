@@ -1,0 +1,5 @@
+---
+source: crates/engine/tests/detection_result.rs
+expression: result.to_json()
+---
+"{\"schema_version\":1,\"image_width\":100,\"image_height\":80,\"regions\":[{\"shape\":{\"type\":\"box\",\"x\":10,\"y\":20,\"width\":30,\"height\":40},\"kind\":\"text\",\"confidence\":0.82,\"source_model\":\"pp-ocrv5-mobile-det\"}],\"model_versions\":{},\"thresholds\":{\"match_thresholds\":{\"badge-ai-generated\":0.8},\"text_bin_thresh\":0.3,\"text_box_thresh\":0.5,\"text_unclip_ratio\":2.0,\"overlay_threshold\":0.3},\"timings\":{\"match_ms\":40,\"text_detect_ms\":320,\"overlay_ms\":5,\"total_ms\":365}}"
