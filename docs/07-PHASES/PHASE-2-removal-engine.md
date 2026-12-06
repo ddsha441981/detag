@@ -280,11 +280,11 @@
   - **AC:**
     - [x] schema snapshots locked
 
-- [ ] **P2-039** — Batched inference
+- [x] **P2-039** — Batched inference
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-038 · **Prio:** P1
   - **Spec:** Batch regions across frames (video mode later); measured throughput gain; memory caps respected.
   - **AC:**
-    - [ ] gain measured + capped
+    - [x] gain measured + capped
 
 - [ ] **P2-040** — Threshold tuning harness
   - **Type:** feat · **Area:** engine/detect · **Est:** S · **Deps:** P2-039 · **Prio:** P1

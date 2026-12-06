@@ -229,9 +229,26 @@ impl FromStr for TextDetKind {
 /// One text detector behind the `PF_ENGINE_TEXTDET` flag (P2-036):
 /// [`DbNetDetector`] and [`EastDetector`] both implement this; the
 /// pipeline calls the trait, never a concrete detector.
+///
+/// The batch (P2-039, ADR-0102) needs more than `detect` from a
+/// detector: the thresholds that governed the run, the model id for
+/// the result's `model_versions` map, and the model version the
+/// ONNX metadata reports. Those live on the trait so the batch
+/// stays detector-agnostic — a detector that reports no version
+/// returns `None` there and contributes no map entry (the
+/// PP-OCRv5 case, ADR-0098: it reports `i64::MAX`, i.e. unset).
 pub trait TextDetector {
     /// Detect text boxes in one RGB image, as pipeline regions.
     fn detect(&self, image: &RgbImage) -> Result<Vec<Region>, TextDetError>;
+    /// The config this detector runs with (fills the text
+    /// thresholds of a [`DetectionResult`](crate::detection_result::DetectionResult)).
+    fn config(&self) -> TextDetConfig;
+    /// The registry model id this detector runs (e.g.
+    /// [`MODEL_ID`]).
+    fn model_id(&self) -> &'static str;
+    /// The model version from the ONNX metadata at init (`None`
+    /// when the model carries no version).
+    fn model_version(&self) -> Option<i64>;
 }
 
 /// Build the configured text detector (P2-036, ADR-0099 §3): the
@@ -590,6 +607,18 @@ impl TextDetector for DbNetDetector {
             .map(TextBox::to_region)
             .collect())
     }
+
+    fn config(&self) -> TextDetConfig {
+        self.config
+    }
+
+    fn model_id(&self) -> &'static str {
+        MODEL_ID
+    }
+
+    fn model_version(&self) -> Option<i64> {
+        self.runtime.model_version()
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -852,6 +881,18 @@ impl TextDetector for EastDetector {
             .map(|b| b.to_region_with_model(EAST_MODEL_ID))
             .collect())
     }
+
+    fn config(&self) -> TextDetConfig {
+        self.config
+    }
+
+    fn model_id(&self) -> &'static str {
+        EAST_MODEL_ID
+    }
+
+    fn model_version(&self) -> Option<i64> {
+        self.runtime.model_version()
+    }
 }
 
 #[cfg(test)]
@@ -1094,6 +1135,13 @@ mod tests {
         fn assert_impl<T: TextDetector>() {}
         assert_impl::<DbNetDetector>();
         assert_impl::<EastDetector>();
+        // The batch (P2-039, ADR-0102) shares one detector across
+        // scoped threads, so both detectors must be Sync — a
+        // non-Sync detector fails HERE, at the trait, not at a
+        // batch call site.
+        fn assert_sync<T: Sync>() {}
+        assert_sync::<DbNetDetector>();
+        assert_sync::<EastDetector>();
     }
 
     #[test]
