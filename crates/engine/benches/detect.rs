@@ -137,9 +137,42 @@ fn bench_matcher_pipeline(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_batch(c: &mut Criterion) {
+    // P2-039: one batched call over 4 copies of the tier fixture
+    // (matcher-only — no text detector, the ONNX model is not a
+    // bench dependency) against the same clean tier fixtures as
+    // `pipeline/*`. Compare against 4x the sequential pipeline
+    // leg: the batch runs the 4 images concurrently (one chunk
+    // per thread, ADR-0102 §2), so the gain is the parallelism,
+    // not shared work — per-image NCC is inherently per-image.
+    use detag_engine::batch::{detect_batch, BatchConfig};
+    use detag_engine::template_pack::TemplatePack;
+    let pack = TemplatePack::load(&support::repo_root().join("templates").join("prod"))
+        .expect("prod pack loads");
+    let config = BatchConfig::default();
+    let mut group = c.benchmark_group("detect");
+    for (tier, file, _, _) in support::TIERS {
+        let bytes = support::load_fixture(file);
+        group.bench_function(format!("batch_4x/{tier}"), |b| {
+            b.iter_batched(
+                || {
+                    let img = support::decode_png(&bytes).to_rgba8();
+                    vec![img.clone(), img.clone(), img.clone(), img]
+                },
+                |images| {
+                    let refs: Vec<&image::RgbaImage> = images.iter().collect();
+                    black_box(detect_batch(&refs, &pack, &config, None).expect("batch runs"));
+                },
+                BatchSize::SmallInput,
+            );
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     name = benches;
     config = support::criterion();
-    targets = bench_detect_prologue, bench_pack_verify, bench_matcher, bench_matcher_pipeline
+    targets = bench_detect_prologue, bench_pack_verify, bench_matcher, bench_matcher_pipeline, bench_batch
 );
 criterion_main!(benches);
