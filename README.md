@@ -56,6 +56,51 @@ decision, template golden tests, and the detection perf bench (pipeline
 910.9 ms on 4K) — plus the template authoring guide — all parse-only /
 in-process so far, with no detector caller yet (E2.4).
 
+## Known limitations (measured, 2026-12-07)
+
+Honest limits of what is built so far — stated plainly, with the
+numbers behind them (full detail: `docs/09-STATE/DECISIONS.md`
+ADR-0105, ADR-0104).
+
+- **Text detection is measured against the tight glyph box, not the
+  manifest box.** The text-detection golden gate (`textdet_golden`)
+  requires IoU `>= 0.5` against the tight glyph box (the template
+  PNG's alpha bbox offset by the placement). The manifest box is the
+  template *placement* box — it includes transparent padding around
+  the glyphs — so a perfect detector returning the exact glyph box
+  scores only ~0.34 against it (e.g. `text-ai-generated`: tight
+  glyphs 409x43 inside a 640x80 placement box). The 0.6 manifest-box
+  bar from the original spec is unachievable by measurement, not by
+  detector failure, and was replaced by owner decision (ADR-0105,
+  option B) rather than gamed.
+- **DBNet returns the glyph core, so tight-box IoU straddles the bar
+  by geometry, not by quality.** The detector returns the x-height
+  band widened by the unclip, shorter than the full
+  ascender-to-descender extent: against the tight box, 26/32 text
+  fixtures pass 0.6, 5 near-miss at 0.54–0.57, and 31/32 pass 0.5
+  (min non-miss 0.539). The 0.5 bar is set by that geometry.
+- **One known detector miss: 2-letter "AI" on a busy background.**
+  `text-ai-noise-blocks-corner.png` — the 2-letter "AI" mark (tight
+  57x47) on the noise-blocks background at corner placement — is not
+  detected (the detector returns only a 3x2 speck). The mark is
+  human-legible and its centre twin detects fine (tight-IoU 0.72),
+  so this is a real detector limitation, not a fixture defect. The
+  golden gate runs on 31/32 text fixtures with this one excluded by
+  name, explicitly — never silently — and it is recorded for the
+  P2-044 model cards.
+- **Clean images: zero false positives.** All 4 clean fixtures
+  return 0 regions from the real detector (the spec tolerates at
+  most 1 low-confidence region).
+- **YOLO training is deferred — no GPU host.** Training a YOLOv8n
+  badge detector needs a GPU host; this VM has none and no
+  ultralytics here. v1 ships the NCC template-matching heuristics
+  (ADR-0005); the 520-sample YOLO dataset (P2-041, YOLO-exported,
+  drift-checked) waits in the repo. Training is NOT approved — it
+  needs an owner decision on a host/budget (owner-input-needed #11).
+  The P2-041 spike measured the heuristics' headroom, not a model's
+  win: overall F1 0.1966 (TP 58 / FP 12 / FN 462), novel-logo F1
+  0.0541 — so no trained model ships in v1.
+
 ## Docs
 
 The full build plan and spec live in [`docs/`](docs/) (the agent kit):
