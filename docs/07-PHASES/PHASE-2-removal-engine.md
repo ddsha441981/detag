@@ -298,11 +298,11 @@
   - **AC:**
     - [x] ADR written with numbers
 
-- [ ] **P2-042** — Model golden tests
+- [x] **P2-042** — Model golden tests
   - **Type:** test · **Area:** engine/detect · **Est:** M · **Deps:** P2-041 · **Prio:** P1
   - **Spec:** Text-mark fixtures: detected region IoU >= 0.6; clean fixtures: FP <= 1 low-confidence region.
   - **AC:**
-    - [ ] suite green
+    - [x] suite green
 
 - [ ] **P2-043** — Detection perf bench
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-042 · **Prio:** P1
