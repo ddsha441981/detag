@@ -306,6 +306,35 @@ eval-tune:
 eval-tune-json:
     cargo run -q -p detag-engine --bin pf-eval -- --tune --json
 
+# Generate the P2-041 logo dataset + YOLO export: 520 marked
+# samples (448 known-template hard variants + 72 novel-logo
+# variants) + 4 clean controls, with ground-truth boxes, a sha
+# manifest, and a YOLO export (symlinked train images +
+# normalized-xywh labels + data.yaml). Needs Pillow.
+logo-dataset-gen:
+    python3 scripts/logo_dataset_gen.py
+
+# Fail if the committed logo dataset drifts from the generator
+# (P2-041; the local drift set runs this). Regenerates to temp
+# and compares fixture bytes + manifest sha256/bytes/box/variant
+# fields + the fixture set + the YOLO export.
+logo-dataset-check:
+    python3 scripts/logo_dataset_gen.py --check
+
+# Logo spike eval (P2-041, ADR-0104): runs the shipped NCC
+# heuristics over the logo dataset and regenerates the committed
+# table docs/eval/logo-spike-p2-041.md (overall + per-origin +
+# per-variant P/R/F1). No pass/fail gate — the numbers are the
+# ADR-0104 decision input. Takes ~50 min (one matcher pass per
+# fixture at ~6 s; the full run is a measurement run, not a gate —
+# the integration test covers a generated subset instead).
+eval-logo:
+    cargo run -q -p detag-engine --bin pf-eval -- --logo > docs/eval/logo-spike-p2-041.md
+
+# Same logo eval as machine-readable JSON (P2-041).
+eval-logo-json:
+    cargo run -q -p detag-engine --bin pf-eval -- --logo --json
+
 # Regenerate the committed OpenAPI document from code (P0-067).
 # The spec is generated, never hand-edited: `just openapi-check`
 # (CI) fails when this file drifts from the code.
