@@ -75,8 +75,29 @@ use detag_engine::template_pack::{TemplateKind, TemplatePack};
 use detag_engine::textdet::TextBox;
 use serde::Deserialize;
 
+// `pf-eval --logo [--json] [--dir DIR]` (P2-041, ADR-0104) is
+// the logo spike eval: it runs the shipped NCC heuristics
+// ([`match_pack_with_priors`], top_k 4, default priors, the
+// pack's own per-template thresholds) over the synthetic logo
+// dataset (`crates/engine/tests/fixtures/logo-dataset`, 520
+// marked + 4 clean) and reports precision/recall/F1 overall,
+// per origin (known pack templates vs novel logo styles), and
+// per (origin, variant) leg. A marked fixture is a TP iff ANY
+// returned match lands on its ground-truth box at IoU >= 0.8
+// (any template — a novel logo has no pack template, so only a
+// location detection can count); every other returned match on
+// a marked fixture is an FP, and every match on a clean fixture
+// is an FP (clean FPs count toward the overall row only — clean
+// fixtures have no variant leg). Human mode prints the table as
+// Markdown (the committed copy is
+// `docs/eval/logo-spike-p2-041.md`); `--json` prints one JSON
+// object. `--dir` runs the eval over a different dataset dir
+// (same manifest shape) — the integration test uses it on a
+// generated subset, so the full 524-fixture run (~50 min) stays
+// a measurement run, not a gate. No pass/fail gate: the numbers
+// are the ADR-0104 decision input.
 const USAGE: &str =
-    "usage: pf-eval [--json] | pf-eval --overlay [--json] | pf-eval --tune [--json]";
+    "usage: pf-eval [--json] | pf-eval --overlay [--json] | pf-eval --tune [--json] | pf-eval --logo [--json] [--dir DIR]";
 
 /// `top_k` per template for the eval run (ADR-0091, same as
 /// `pf-calibrate`).
@@ -181,6 +202,42 @@ impl EvalCounts {
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
+    // `--logo` takes optional flags, so it parses separately from
+    // the exact-slice modes above: `--logo [--json] [--dir DIR]`
+    // in any order after `--logo`; anything else is usage exit 2.
+    if args.first().map(String::as_str) == Some("--logo") {
+        let mut json = false;
+        let mut dir: Option<PathBuf> = None;
+        let mut rest = args[1..].iter();
+        while let Some(arg) = rest.next() {
+            match arg.as_str() {
+                "--json" => json = true,
+                "--dir" => {
+                    dir = Some(PathBuf::from(match rest.next() {
+                        Some(value) => value,
+                        None => {
+                            eprintln!("{USAGE}");
+                            return ExitCode::from(2);
+                        }
+                    }));
+                }
+                _ => {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                }
+            }
+        }
+        return match run_logo(json, dir.as_deref()) {
+            Ok(summary) => {
+                println!("{summary}");
+                ExitCode::SUCCESS
+            }
+            Err(message) => {
+                eprintln!("pf-eval: error: {message}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let mode = match args.as_slice() {
         [] => ("run", false),
         [a] if a == "--json" => ("run", true),
@@ -309,6 +366,287 @@ fn run(json: bool) -> Result<String, String> {
             DETECTION_IOU,
         ))
     }
+}
+
+fn logo_eval_dir() -> PathBuf {
+    repo_root()
+        .join("crates")
+        .join("engine")
+        .join("tests")
+        .join("fixtures")
+        .join("logo-dataset")
+}
+
+/// One logo-dataset fixture: a logo to find, with its origin and
+/// variant. The manifest carries more fields (sha256, box, scale,
+/// yolo_class, ...); serde ignores the ones this tool does not need.
+#[derive(Debug, Deserialize)]
+struct LogoFixture {
+    file: String,
+    origin: String,
+    variant: String,
+    #[serde(rename = "box")]
+    bbox: EvalBox,
+}
+
+/// Logo-dataset manifest: marked fixtures + clean controls.
+#[derive(Debug, Deserialize)]
+struct LogoManifest {
+    fixtures: Vec<LogoFixture>,
+    clean: Vec<EvalClean>,
+}
+
+/// P/R/F1 counts for one logo-eval row (overall, one origin, or
+/// one (origin, variant) leg).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct LogoCounts {
+    marked: u32,
+    tp: u32,
+    fp: u32,
+    fn_: u32,
+}
+
+impl LogoCounts {
+    fn precision(&self) -> f64 {
+        let denom = u64::from(self.tp) + u64::from(self.fp);
+        if denom == 0 {
+            1.0
+        } else {
+            f64::from(self.tp) / denom as f64
+        }
+    }
+
+    fn recall(&self) -> f64 {
+        let denom = u64::from(self.tp) + u64::from(self.fn_);
+        if denom == 0 {
+            0.0
+        } else {
+            f64::from(self.tp) / denom as f64
+        }
+    }
+
+    fn f1(&self) -> f64 {
+        f1_of(self.precision(), self.recall())
+    }
+}
+
+/// Find-or-create the counts row for `key`, in first-seen order
+/// (the manifest order is deterministic, so the row order is too).
+fn counts_for<'a>(rows: &'a mut Vec<(String, LogoCounts)>, key: &str) -> &'a mut LogoCounts {
+    if let Some(pos) = rows.iter().position(|(k, _)| k == key) {
+        return &mut rows[pos].1;
+    }
+    rows.push((key.to_string(), LogoCounts::default()));
+    &mut rows.last_mut().expect("just pushed").1
+}
+
+/// Score one marked logo fixture: returns (is TP, FP count). A TP
+/// is ANY returned match at IoU >= 0.8 with the ground-truth box —
+/// the template does not have to be the fixture's own, because a
+/// novel logo has no pack template at all; only a location
+/// detection can count there. Every other returned match is an FP.
+fn score_logo_fixture(bbox: EvalBox, matches: &[detag_engine::detect::Match]) -> (bool, u32) {
+    let mut tp = false;
+    let mut fp = 0;
+    for m in matches {
+        if !tp && box_iou(m.bbox, bbox) >= DETECTION_IOU {
+            tp = true;
+        } else {
+            fp += 1;
+        }
+    }
+    (tp, fp)
+}
+
+/// Logo spike eval (P2-041, ADR-0104): run the shipped NCC
+/// heuristics over the logo dataset and report P/R/F1 overall,
+/// per origin, and per (origin, variant) leg. Measures only — no
+/// threshold is changed by this tool, and there is no pass/fail
+/// gate: the numbers are the ADR-0104 decision input.
+fn run_logo(json: bool, dir: Option<&std::path::Path>) -> Result<String, String> {
+    let settings = Settings::load().map_err(|e| format!("load settings: {e}"))?;
+    let pack_dir = repo_root().join("templates").join("prod");
+    let pack = TemplatePack::load_pinned(&pack_dir, settings.template_pack_version)
+        .map_err(|e| format!("load prod pack: {e}"))?;
+    let dir = dir
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(logo_eval_dir);
+    let manifest_text = fs::read_to_string(dir.join("manifest.json"))
+        .map_err(|e| format!("read logo manifest: {e}"))?;
+    let manifest: LogoManifest =
+        serde_json::from_str(&manifest_text).map_err(|e| format!("parse logo manifest: {e}"))?;
+    let priors = PositionPriors::default();
+
+    let mut overall = LogoCounts::default();
+    let mut origins: Vec<(String, LogoCounts)> = Vec::new();
+    let mut legs: Vec<(String, LogoCounts)> = Vec::new();
+    for fixture in &manifest.fixtures {
+        let path = dir.join(&fixture.file);
+        let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let image = image::load_from_memory(&bytes)
+            .map_err(|e| format!("decode {}: {e}", path.display()))?
+            .to_rgba8();
+        let matches = match_pack_with_priors(&image, &pack, TOP_K, &priors)
+            .map_err(|e| format!("match {}: {e}", fixture.file))?;
+        let (tp, fp) = score_logo_fixture(fixture.bbox, &matches);
+        let leg = format!("{}/{}", fixture.origin, fixture.variant);
+        for counts in [
+            &mut overall,
+            counts_for(&mut origins, &fixture.origin),
+            counts_for(&mut legs, &leg),
+        ] {
+            counts.marked += 1;
+            counts.tp += u32::from(tp);
+            counts.fp += fp;
+            if !tp {
+                counts.fn_ += 1;
+            }
+        }
+    }
+    // Clean fixtures: every returned match is a false positive.
+    // Clean fixtures have no variant leg, so their FPs count toward
+    // the overall row only.
+    for clean in &manifest.clean {
+        let path = dir.join(&clean.file);
+        let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let image = image::load_from_memory(&bytes)
+            .map_err(|e| format!("decode {}: {e}", path.display()))?
+            .to_rgba8();
+        let matches = match_pack_with_priors(&image, &pack, TOP_K, &priors)
+            .map_err(|e| format!("match {}: {e}", clean.file))?;
+        overall.fp += matches.len() as u32;
+    }
+
+    if json {
+        return Ok(render_logo_json(
+            &pack, &manifest, &overall, &origins, &legs,
+        ));
+    }
+    Ok(render_logo_markdown(
+        &pack, &manifest, &overall, &origins, &legs,
+    ))
+}
+
+fn render_logo_counts_json(counts: &LogoCounts) -> String {
+    format!(
+        "{{\"marked\":{},\"tp\":{},\"fp\":{},\"fn\":{},\"precision\":{:.4},\"recall\":{:.4},\"f1\":{:.4}}}",
+        counts.marked,
+        counts.tp,
+        counts.fp,
+        counts.fn_,
+        counts.precision(),
+        counts.recall(),
+        counts.f1()
+    )
+}
+
+fn render_logo_json(
+    pack: &TemplatePack,
+    manifest: &LogoManifest,
+    overall: &LogoCounts,
+    origins: &[(String, LogoCounts)],
+    legs: &[(String, LogoCounts)],
+) -> String {
+    let mut out = format!(
+        "{{\"detector_id\":\"{}\",\"pack_version\":{},\"fixtures\":{},\"marked\":{},\"clean\":{},\"overall\":{},\"origins\":[",
+        pack.detector_id(),
+        pack.version,
+        manifest.fixtures.len() + manifest.clean.len(),
+        manifest.fixtures.len(),
+        manifest.clean.len(),
+        render_logo_counts_json(overall),
+    );
+    for (i, (origin, counts)) in origins.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"origin\":\"{origin}\",\"counts\":{}}}",
+            render_logo_counts_json(counts)
+        ));
+    }
+    out.push_str("],\"legs\":[");
+    for (i, (leg, counts)) in legs.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"leg\":\"{leg}\",\"counts\":{}}}",
+            render_logo_counts_json(counts)
+        ));
+    }
+    out.push_str("]}");
+    out
+}
+
+fn render_logo_markdown(
+    pack: &TemplatePack,
+    manifest: &LogoManifest,
+    overall: &LogoCounts,
+    origins: &[(String, LogoCounts)],
+    legs: &[(String, LogoCounts)],
+) -> String {
+    let mut out = String::from("# Logo spike eval (P2-041)\n\n");
+    let known = origins
+        .iter()
+        .find(|(k, _)| k == "known")
+        .map(|(_, c)| c.marked)
+        .unwrap_or(0);
+    let novel = origins
+        .iter()
+        .find(|(k, _)| k == "novel")
+        .map(|(_, c)| c.marked)
+        .unwrap_or(0);
+    out.push_str(&format!(
+        "> Generated by `pf-eval --logo` (ADR-0104) on {}. {} marked fixtures ({} known + {} novel) \
+         + {} clean controls, shipped thresholds (per-template pack values), top_k {}, default priors. \
+         TP = ANY returned match at IoU >= 0.8 with the ground-truth box (any template — a novel logo \
+         has no pack template, so only a location detection can count there); FP = every other returned \
+         match on a marked fixture, plus every match on a clean fixture (clean FPs count toward the \
+         overall row only — clean fixtures have no variant leg); FN = a marked fixture with no IoU >= 0.8 \
+         match. No pass/fail gate — the numbers are the ADR-0104 decision input.\n\n",
+        pack.detector_id(),
+        manifest.fixtures.len(),
+        known,
+        novel,
+        manifest.clean.len(),
+        TOP_K
+    ));
+    out.push_str("| leg | marked | TP | FP | FN | precision | recall | F1 |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    let mut rows: Vec<(String, LogoCounts)> = vec![("overall".to_string(), *overall)];
+    rows.extend(origins.iter().cloned());
+    rows.extend(legs.iter().cloned());
+    for (leg, counts) in &rows {
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {:.4} | {:.4} | {:.4} |\n",
+            leg,
+            counts.marked,
+            counts.tp,
+            counts.fp,
+            counts.fn_,
+            counts.precision(),
+            counts.recall(),
+            counts.f1()
+        ));
+    }
+    out.push_str(
+        "\n## Notes\n\n\
+         - The `known/plain` leg must reproduce the easy-set result: plain known fixtures are the same \
+         construction as the `just eval` baseline, so a TP below the baseline's 32/32 badge recall would \
+         mean the dataset (not the matcher) changed.\n\
+         - The `novel/*` legs have no pack template by construction, so their TP counts measure location \
+         detection only — a heuristic match landing on an unseen mark's box. A trained detector's go case \
+         rests on these legs (and the hard known variants), never on the easy set, where the badge F1 is \
+         already 1.0000 at threshold 0.95 (P2-040) and a trained model cannot beat 1.0.\n\
+         - Rotation breaks NCC orientation, halved opacity blends the mark into the background, occlusion \
+         destroys the pixel-exact match, and up-scales are clamped to the canvas fit (see \
+         `scripts/logo_dataset_gen.py`): the hard legs measure how far the shipped heuristics degrade \
+         where a learned detector would have headroom.\n\
+         - This set proves the pipeline on synthetic marks, not real logos — transfer to real-world logos \
+         needs real-logo validation, which this spike cannot do (ADR-0104).\n",
+    );
+    out
 }
 
 fn scene_eval_dir() -> PathBuf {
@@ -1509,5 +1847,119 @@ mod tests {
             row_marks(0.80, 0.80, 0.80, 0.9, 0.9),
             "configured, recommended"
         );
+    }
+
+    fn logo_match(template: &str, x: u32, y: u32, w: u32, h: u32) -> detag_engine::detect::Match {
+        detag_engine::detect::Match {
+            template: template.to_string(),
+            kind: detag_engine::template_pack::TemplateKind::Badge,
+            score: 0.9,
+            scale: 1.0,
+            bbox: detag_engine::spaces::Box2 {
+                x,
+                y,
+                width: w,
+                height: h,
+                _space: std::marker::PhantomData,
+            },
+            prior_boost: 0.0,
+        }
+    }
+
+    #[test]
+    fn logo_any_template_at_iou_is_tp() {
+        // A novel logo has no own template: a WRONG-template match
+        // that still lands on the box is a location detection, so a TP.
+        let gt = EvalBox {
+            x: 312,
+            y: 322,
+            w: 480,
+            h: 120,
+        };
+        let (tp, fp) =
+            score_logo_fixture(gt, &[logo_match("badge-ai-generated", 312, 322, 480, 120)]);
+        assert!(tp);
+        assert_eq!(fp, 0);
+    }
+
+    #[test]
+    fn logo_match_below_iou_is_fp_not_tp() {
+        // Same template, box shifted so IoU < 0.8: a claimed
+        // detection that fails the bar is an FP, not a TP.
+        let gt = EvalBox {
+            x: 312,
+            y: 322,
+            w: 480,
+            h: 120,
+        };
+        let (tp, fp) =
+            score_logo_fixture(gt, &[logo_match("badge-ai-generated", 512, 322, 480, 120)]);
+        assert!(!tp);
+        assert_eq!(fp, 1);
+    }
+
+    #[test]
+    fn logo_second_match_on_box_is_fp() {
+        // Two matches on the box: the first is the TP, the second
+        // a duplicate claim, so an FP.
+        let gt = EvalBox {
+            x: 312,
+            y: 322,
+            w: 480,
+            h: 120,
+        };
+        let (tp, fp) = score_logo_fixture(
+            gt,
+            &[
+                logo_match("badge-ai-generated", 312, 322, 480, 120),
+                logo_match("badge-ai", 312, 322, 160, 120),
+            ],
+        );
+        assert!(tp);
+        assert_eq!(fp, 1);
+    }
+
+    #[test]
+    fn logo_no_match_is_fn() {
+        let gt = EvalBox {
+            x: 312,
+            y: 322,
+            w: 480,
+            h: 120,
+        };
+        let (tp, fp) = score_logo_fixture(gt, &[]);
+        assert!(!tp);
+        assert_eq!(fp, 0);
+    }
+
+    #[test]
+    fn logo_counts_math() {
+        let counts = LogoCounts {
+            marked: 64,
+            tp: 60,
+            fp: 4,
+            fn_: 4,
+        };
+        assert!((counts.precision() - 60.0 / 64.0).abs() < 1e-12);
+        assert!((counts.recall() - 60.0 / 64.0).abs() < 1e-12);
+        assert!((counts.f1() - 60.0 / 64.0).abs() < 1e-12);
+        let empty = LogoCounts::default();
+        assert_eq!(empty.precision(), 1.0, "no claim made, precision 1.0");
+        assert_eq!(empty.recall(), 0.0);
+        assert_eq!(empty.f1(), 0.0);
+    }
+
+    #[test]
+    fn logo_counts_for_keeps_first_seen_order() {
+        let mut rows: Vec<(String, LogoCounts)> = Vec::new();
+        counts_for(&mut rows, "known/plain").marked += 1;
+        counts_for(&mut rows, "novel/plain").marked += 1;
+        counts_for(&mut rows, "known/plain").marked += 1;
+        assert_eq!(
+            rows.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+            ["known/plain", "novel/plain"]
+        );
+        assert_eq!(rows[0].1.marked, 2);
+        assert_eq!(rows[1].1.marked, 1);
     }
 }

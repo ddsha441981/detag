@@ -292,11 +292,11 @@
   - **AC:**
     - [x] harness committed
 
-- [ ] **P2-041** — YOLOv8n logo spike
+- [x] **P2-041** — YOLOv8n logo spike
   - **Type:** spike · **Area:** engine/detect · **Est:** M · **Deps:** P2-040 · **Prio:** P1
   - **Spec:** Timeboxed: synthetic logo dataset gen + export path + eval; output = ADR go/no-go for a trained badge detector (Phase 6+); no model ships in v1 unless eval clearly beats heuristics.
   - **AC:**
-    - [ ] ADR written with numbers
+    - [x] ADR written with numbers
 
 - [ ] **P2-042** — Model golden tests
   - **Type:** test · **Area:** engine/detect · **Est:** M · **Deps:** P2-041 · **Prio:** P1
