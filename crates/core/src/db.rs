@@ -249,8 +249,14 @@ mod tests {
         // the pool acquire, so the probe runs into its own timeout
         // instead of failing fast (see ASSUMPTION-012). The bound
         // therefore allows the timeout itself plus scheduling slack.
+        // CI-FAIL-043: the slack was 50 ms (2050) and CI #174
+        // measured 2060 ms on a loaded shared runner — 10 ms over
+        // the bound, while the probe itself behaved correctly
+        // (down, "unavailable", no password leak). The slack is
+        // now 500 ms: a genuinely unbounded probe would take
+        // seconds-to-minutes, so 2500 ms still catches it.
         assert!(
-            health.latency_ms <= 2050,
+            health.latency_ms <= 2500,
             "down probe latency must be bounded by the timeout: {} ms",
             health.latency_ms
         );
