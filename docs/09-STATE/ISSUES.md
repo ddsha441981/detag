@@ -1006,6 +1006,13 @@
 - Fix: `cargo update -p serde_json` — Cargo.lock only, 1.0.154 -> 1.0.157 (version + checksum). Validated locally with cargo-deny 0.22.1: `cargo deny --all-features check` and plain `cargo deny check` both all-ok (advisories/bans/licenses/sources). Same class as CI-FAIL-039 (lock-only bump, advisory's own prescribed fix).
 - Status: fixed — waits on the next security-audit run (next Mon 03:00 UTC) and the next CI run for confirmation.
 
+### CI-FAIL-043 [bug] CI #174 verify Test fail — one test, db probe latency bound 10 ms too tight (timing, not a product defect)
+- Date: 2026-12-08 · Ticket: (CI fix, owner's report 2026-12-08 ~12:47 IST + logs zip `logs_129768949916.zip`) · Severity: S1 (verify red on main; cargo-deny, smoke, image-size, gitleaks all SUCCESS; Commits #174 SUCCESS)
+- Symptom: CI #174 on 8ad8e09 (v0.5.0 docs commit) — verify job failed at the Test step only: 920/1818 tests ran, 919 passed, 1 failed, 898 not run (nextest fail-fast cancelled the rest). The one failure: `detag-core db::tests::db_health_down_on_unreachable_database` — panic at `crates/core/src/db.rs:252:9`: `down probe latency must be bounded by the timeout: 2060 ms`.
+- Cause: PROVEN from the logs + code: the test asserts `health.latency_ms <= 2050` — the 2000 ms probe timeout + 50 ms scheduling slack. On a dead database the probe legitimately runs into its own 2 s timeout (sqlx retries the pool acquire until the timeout fires — ASSUMPTION-012), so the probe itself behaved correctly on CI (reported down, detail "unavailable", no password leak — those assertions passed). The loaded shared CI runner added 60 ms of scheduling overshoot (2060 ms), 10 ms over the bound. First occurrence of this test failing; the sibling `connect_fails_fast_on_unreachable_database` passed. NOT a product defect — a too-tight test bound under CI load.
+- Fix: test-only, `crates/core/src/db.rs` — bound 2050 -> 2500 ms (timeout + 500 ms slack) with a comment recording the CI-FAIL-043 measurement. A genuinely unbounded probe would take seconds-to-minutes, so 2500 ms still catches it. No product code touched. Validated locally: the single test 5/5 green (2.00 s each), full `cargo test -p detag-core --lib` 222 passed / 0 failed, `cargo fmt -p detag-core -- --check` clean, `cargo clippy -p detag-core --all-targets -- -D warnings` clean (exit 0, re-run after a transient first-run warning).
+- Status: fixed — waits on the next CI run for confirmation.
+
 ## Closed issues (keep for history; prune to last 50)
 
 ### SCHEMA-DOC-001 [bug] `just test-lint-commits` red — schema-docs drift test hardcoded 20 tables, repo has 22 — FIXED
