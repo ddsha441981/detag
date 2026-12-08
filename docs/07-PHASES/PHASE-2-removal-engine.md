@@ -304,11 +304,11 @@
   - **AC:**
     - [x] suite green
 
-- [ ] **P2-043** — Detection perf bench
+- [x] **P2-043** — Detection perf bench
   - **Type:** feat · **Area:** engine/detect · **Est:** M · **Deps:** P2-042 · **Prio:** P1
   - **Spec:** Text-det ms per MP per tier; batch scaling; budget vs NFR-2 math documented.
   - **AC:**
-    - [ ] budget math committed
+    - [x] budget math committed
 
 - [ ] **P2-044** — Model cards
   - **Type:** docs · **Area:** engine/detect · **Est:** S · **Deps:** P2-043 · **Prio:** P1

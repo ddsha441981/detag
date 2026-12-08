@@ -7,7 +7,7 @@ tier (512², 1080p, 4K). Run: `just bench`.
 
 | Bench file | Measures today |
 | --- | --- |
-| `detect.rs` | Detect prologue: decode tier fixture + resize to the 512-wide match scale; template-pack load + sha256-verify. NCC matcher per tier (`matcher/<tier>`, P2-024) + NCC + prior pipeline per tier (`pipeline/<tier>`, P2-031, the production call shape: `match_pack_with_priors`, top_k 4, default priors) + batched inference per tier (`batch_4x/<tier>`, P2-039: one `detect_batch` call over 4 copies of the tier fixture, matcher-only — the gain over 4x the sequential pipeline leg is the thread parallelism, ADR-0102 §2). |
+| `detect.rs` | Detect prologue: decode tier fixture + resize to the 512-wide match scale; template-pack load + sha256-verify. NCC matcher per tier (`matcher/<tier>`, P2-024) + NCC + prior pipeline per tier (`pipeline/<tier>`, P2-031, the production call shape: `match_pack_with_priors`, top_k 4, default priors) + batched inference per tier (`batch_4x/<tier>`, P2-039: one `detect_batch` call over 4 copies of the tier fixture, matcher-only — the gain over 4x the sequential pipeline leg is the thread parallelism, ADR-0102 §2) + DBNet text-det per tier (`textdet/<tier>`, P2-043: `detect_boxes` on the tier fixture) + batched inference with the text detector (`textdet_batch_4x/<tier>`, P2-043: one `detect_batch` call over 4 copies with the pack + `Some(detector)`); the textdet legs are env-gated on `PF_ENGINE_MODELS_DIR` (no model = no benches registered) and share one bench function because ONNX Runtime allows only one environment per process. |
 | `inpaint.rs` | Tile throughput (tiles/s): decode + 512×512 tiles + Gaussian blur per tile. |
 | `encode.rs` | Re-encode per tier: JPEG q95 (4:4:4) + PNG, time per encode. |
 | `full_job.rs` | Chained stages per tier (decode → blur tiles → JPEG) + video input prep (load 1080p fixture + sha256). |
@@ -18,7 +18,7 @@ tier (512², 1080p, 4K). Run: `just bench`.
 The engine is a Phase 2 placeholder, so these benches measure the
 pipeline's **scaffold operations**, not the product stages:
 
-- **Detect:** the NCC template-match kernel IS benched per tier (`matcher/<tier>`, P2-024, 4K < 2 s AC) and the shipped NCC + prior pipeline IS benched per tier (`pipeline/<tier>`, P2-031, production call shape). The batched call IS benched per tier (`batch_4x/<tier>`, P2-039, 4 images per call). The prologue bench measures the steps the real matcher keeps.
+- **Detect:** the NCC template-match kernel IS benched per tier (`matcher/<tier>`, P2-024, 4K < 2 s AC) and the shipped NCC + prior pipeline IS benched per tier (`pipeline/<tier>`, P2-031, production call shape). The batched call IS benched per tier (`batch_4x/<tier>`, P2-039, 4 images per call). The DBNet text-det cost IS benched per tier (`textdet/<tier>`, P2-043, 4K 231.4 ms) + the batch leg with the text detector enabled (`textdet_batch_4x/<tier>`, P2-043, 4K 3493.5 ms vs 4x single 4642.0 ms = 1.329x); both textdet legs are env-gated on `PF_ENGINE_MODELS_DIR` (no model = no benches registered, `just bench` keeps working) and share one bench function because ONNX Runtime allows only one environment per process. The prologue bench measures the steps the real matcher keeps.
 - **Inpaint:** the blur is a **proxy** for the LaMa pass (same
   tile-sized memory pattern, not the same math). Tiles/s here is a
   harness number, not an inpainting speed.
