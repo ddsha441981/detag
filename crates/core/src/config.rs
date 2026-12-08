@@ -436,6 +436,13 @@ pub struct Settings {
     /// measured class means on the synthetic paired set: overlay
     /// 0.413, scene 0.201).
     pub engine_overlay_threshold: f32,
+    /// Env: PF_ENGINE_INPAINT_FP16 — LaMa fp16 selector (P2-045,
+    /// ADR-0107): true runs the `big-lama-fp16` model instead of
+    /// the fp32 `big-lama`. The fp16 artifact is a different file
+    /// — this flag selects its registry entry, it never converts
+    /// fp32 at runtime. Default false (fp32); with no fp16 entry
+    /// pinned the factory fails closed.
+    pub engine_inpaint_fp16: bool,
     /// Env: PF_RESULTS_TTL_FREE_H — result retention, hours.
     pub results_ttl_free_h: u64,
     /// Env: PF_RESULTS_TTL_PRO_H — result retention, hours.
@@ -745,6 +752,7 @@ impl Default for Settings {
             engine_textdet_limit_side: 960,
             engine_textdet: "dbnet".to_string(),
             engine_overlay_threshold: 0.30,
+            engine_inpaint_fp16: false,
             results_ttl_free_h: 6,
             results_ttl_pro_h: 24,
             results_ttl_business_h: 72,
@@ -894,6 +902,7 @@ const FIELD_VARS: &[(&str, &str)] = &[
     ("engine_textdet_limit_side", "PF_ENGINE_TEXTDET_LIMIT_SIDE"),
     ("engine_textdet", "PF_ENGINE_TEXTDET"),
     ("engine_overlay_threshold", "PF_ENGINE_OVERLAY_THRESHOLD"),
+    ("engine_inpaint_fp16", "PF_ENGINE_INPAINT_FP16"),
     ("results_ttl_free_h", "PF_RESULTS_TTL_FREE_H"),
     ("results_ttl_pro_h", "PF_RESULTS_TTL_PRO_H"),
     ("results_ttl_business_h", "PF_RESULTS_TTL_BUSINESS_H"),
@@ -1141,6 +1150,7 @@ impl Settings {
             engine_textdet_limit_side: field!(engine_textdet_limit_side, u32),
             engine_textdet: field!(engine_textdet, String),
             engine_overlay_threshold: field!(engine_overlay_threshold, f32),
+            engine_inpaint_fp16: field!(engine_inpaint_fp16, bool),
             results_ttl_free_h: field!(results_ttl_free_h, u64),
             results_ttl_pro_h: field!(results_ttl_pro_h, u64),
             results_ttl_business_h: field!(results_ttl_business_h, u64),
@@ -1881,6 +1891,7 @@ mod tests {
         "PF_ENGINE_TEXTDET_LIMIT_SIDE",
         "PF_ENGINE_TEXTDET",
         "PF_ENGINE_OVERLAY_THRESHOLD",
+        "PF_ENGINE_INPAINT_FP16",
         "PF_RESULTS_TTL_FREE_H",
         "PF_RESULTS_TTL_PRO_H",
         "PF_RESULTS_TTL_BUSINESS_H",
@@ -2004,6 +2015,7 @@ mod tests {
         assert_eq!(s.engine_textdet_limit_side, 960);
         assert_eq!(s.engine_textdet, "dbnet");
         assert_eq!(s.engine_overlay_threshold, 0.30);
+        assert!(!s.engine_inpaint_fp16);
         assert_eq!(s.results_ttl_free_h, 6);
         assert_eq!(s.results_ttl_pro_h, 24);
         assert_eq!(s.results_ttl_business_h, 72);
@@ -2104,6 +2116,36 @@ mod tests {
                     assert_eq!(got, "PF_ENGINE_OVERLAY_THRESHOLD")
                 }
                 other => panic!("expected Invalid for PF_ENGINE_OVERLAY_THRESHOLD, got: {other}"),
+            }
+        }
+    }
+
+    /// Inpaint fp16 flag (P2-045, ADR-0107): env value parses as
+    /// a bool; anything else is rejected naming the var (boot
+    /// fail-closed). No range to validate — the flag is a bool.
+    #[test]
+    fn engine_inpaint_fp16_parses() {
+        {
+            let _env = clean_env();
+            env::set_var("PF_ENGINE_INPAINT_FP16", "true");
+            let s = Settings::load_from(None).expect("fp16 env must load");
+            assert!(s.engine_inpaint_fp16);
+        }
+        {
+            let _env = clean_env();
+            env::set_var("PF_ENGINE_INPAINT_FP16", "false");
+            let s = Settings::load_from(None).expect("fp16 env must load");
+            assert!(!s.engine_inpaint_fp16);
+        }
+        {
+            let _env = clean_env();
+            env::set_var("PF_ENGINE_INPAINT_FP16", "yes");
+            let err = Settings::load_from(None).expect_err("non-bool must fail");
+            match &err {
+                ConfigError::Invalid { var: got, .. } => {
+                    assert_eq!(got, "PF_ENGINE_INPAINT_FP16")
+                }
+                other => panic!("expected Invalid for PF_ENGINE_INPAINT_FP16, got: {other}"),
             }
         }
     }

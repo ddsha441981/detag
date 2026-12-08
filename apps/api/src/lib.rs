@@ -140,6 +140,19 @@ pub struct AppState {
     /// Time source: [`SystemClock`] in production, a frozen
     /// [`ManualClock`](detag_core::clock::ManualClock) in tests.
     pub clock: Arc<dyn Clock>,
+    /// The boot-time models verification (P2-045, ADR-0107):
+    /// the `/readyz` models probe hashes every registered
+    /// model — the 208 MB big-lama entry takes ~11 s in a
+    /// debug build — so re-hashing per readiness call would
+    /// time out the probe client's 10 s read and breach the
+    /// 2050 ms latency bound (verify attempt 3: all four
+    /// readyz tests failed on `GET /readyz` timeouts). Boot
+    /// verifies once (the worker's `ensure_models`
+    /// precedent); `/readyz` serves the stored outcome with
+    /// a fresh latency. `None` until `main()` verifies —
+    /// states built via `from_settings` in tests never serve
+    /// `/readyz` through the binary.
+    pub models_check: Option<(bool, String)>,
     /// The dummy Argon2id hash for constant-time login (P1-003):
     /// when the login email has no account, the service verifies
     /// the presented password against THIS hash (and discards
@@ -258,8 +271,17 @@ impl AppState {
             plans,
             billing,
             clock: Arc::new(SystemClock),
+            models_check: None,
             dummy_password_hash,
         })
+    }
+
+    /// Record the boot-time models verification (P2-045): `main()`
+    /// verifies the registry once at boot and stores the outcome
+    /// here so `/readyz` serves it without re-hashing the models.
+    pub fn with_models_check(mut self, ok: bool, detail: String) -> Self {
+        self.models_check = Some((ok, detail));
+        self
     }
 
     /// Replace the clock (tests: freeze time). The state is

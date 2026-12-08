@@ -88,3 +88,14 @@ tera = "1"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# Dev/test builds hash large models in debug: the pure-Rust
+# SHA-256 runs ~19 MB/s unoptimized, so verifying the 208 MB
+# big-lama entry costs ~11 s per call (P2-045, ADR-0107) — over
+# the readyz probe client's 10 s read and the 30 s boot-health
+# deadline when four test APIs verify in parallel. Optimizing
+# just the `sha2` crate in dev builds brings its throughput
+# near release speed without touching any other crate's debug
+# build or the release profile.
+[profile.dev.package.sha2]
+opt-level = 3
