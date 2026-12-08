@@ -6,6 +6,13 @@
       "model_id": "pp-ocrv5-mobile-det",
       "sha256": "d7fe3ea74652890722c0f4d02458b7261d9f5ae6c92904d05707c9eb155c7924",
       "source_url": "https://huggingface.co/msbayindir/rag-chunker-models/resolve/main/PP-OCRv5_mobile_det_infer.onnx"
+    },
+    {
+      "file": "lama_fp32.onnx",
+      "license": "Apache-2.0",
+      "model_id": "big-lama",
+      "sha256": "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6",
+      "source_url": "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
     }
   ],
   "registry_version": 1

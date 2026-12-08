@@ -320,11 +320,11 @@
 
 ## E2.5 — Inpainting (area: engine/inpaint)
 
-- [ ] **P2-045** — LaMa ONNX runner
+- [x] **P2-045** — LaMa ONNX runner
   - **Type:** feat · **Area:** engine/inpaint · **Est:** M · **Deps:** — · **Prio:** P1
   - **Spec:** Load big-lama ONNX from registry; input prep (image+mask normalize); output composite; deterministic seeds; fp32 default, fp16 behind flag.
   - **AC:**
-    - [ ] fixture result within floors
+    - [x] fixture result within floors
 
 - [ ] **P2-046** — Tile engine
   - **Type:** feat · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-045 · **Prio:** P1

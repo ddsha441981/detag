@@ -30,12 +30,13 @@ fn repo_models_dir() -> PathBuf {
 }
 
 /// The committed manifest pins exactly the measured PP-OCRv5 mobile
-/// det entry (sha measured from the real artifact, ADR-0098 §3).
+/// det entry (sha measured from the real artifact, ADR-0098 §3)
+/// plus the measured big-lama entry (P2-045, ADR-0107 §1).
 #[test]
 fn manifest_entry_is_pinned() {
     let manifest =
         RegistryManifest::load(&repo_models_dir()).expect("committed manifest must load");
-    assert_eq!(manifest.models.len(), 1, "exactly one model pinned");
+    assert_eq!(manifest.models.len(), 2, "exactly two models pinned");
     let entry = &manifest.models[0];
     assert_eq!(entry.model_id, MODEL_ID);
     assert_eq!(entry.file, "PP-OCRv5_mobile_det_infer.onnx");
@@ -47,6 +48,19 @@ fn manifest_entry_is_pinned() {
     assert_eq!(
         entry.source_url,
         "https://huggingface.co/msbayindir/rag-chunker-models/resolve/main/PP-OCRv5_mobile_det_infer.onnx"
+    );
+    let entry = manifest
+        .entry("big-lama")
+        .expect("big-lama must be registered");
+    assert_eq!(entry.file, "lama_fp32.onnx");
+    assert_eq!(
+        entry.sha256, "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6",
+        "sha measured from the real artifact (ADR-0107 §1)"
+    );
+    assert_eq!(entry.license, "Apache-2.0");
+    assert_eq!(
+        entry.source_url,
+        "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
     );
 }
 

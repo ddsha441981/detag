@@ -6,6 +6,7 @@ use detag_core::config::{warn_unknown_feature_flags, Settings};
 use detag_core::metrics::Metrics;
 use detag_core::shutdown::{shutdown_signal, SHUTDOWN_TIMEOUT};
 use detag_core::telemetry::{init_tracing, shutdown_telemetry};
+use detag_engine::registry::models_health;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::Notify;
@@ -31,6 +32,21 @@ async fn main() {
         eprintln!("detag-api: cannot build state: {err}");
         std::process::exit(1);
     });
+    // Models verified once at boot (P2-045, ADR-0107): /readyz
+    // must not re-hash the registered models per call — the
+    // 208 MB big-lama entry costs ~11 s in a debug build, over
+    // the probe client's 10 s read timeout (verify attempt 3
+    // failed all four readyz tests on it). The worker's
+    // ensure_models precedent: verify once here, serve the
+    // stored outcome from /readyz. An unhealthy registry does
+    // NOT fail boot (lazy-boot philosophy: /readyz reports it).
+    let models = models_health(&settings.engine_models_dir).await;
+    if models.ok {
+        tracing::info!(detail = %models.detail, "models verified at boot");
+    } else {
+        tracing::warn!(detail = %models.detail, "models unhealthy at boot; /readyz will report it");
+    }
+    let state = state.with_models_check(models.ok, models.detail);
     let pool = state.pool.clone();
     let app = build_router(state, metrics.clone());
     let addr = SocketAddr::from((settings.api_host, settings.api_port));

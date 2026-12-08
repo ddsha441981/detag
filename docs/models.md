@@ -1,4 +1,4 @@
-# Model cards — Detag engine models (P2-044, ADR-0097/0098/0099/0104/0105)
+# Model cards — Detag engine models (P2-044/P2-045, ADR-0097/0098/0099/0104/0105/0107)
 
 One card per model the engine knows about: what it is, where it comes
 from, what it costs, and what it cannot do. Capabilities are stated
@@ -44,7 +44,7 @@ spike that measured the heuristics' headroom.
 | License | `Apache-2.0` |
 | Source | `https://huggingface.co/msbayindir/rag-chunker-models/resolve/main/PP-OCRv5_mobile_det_infer.onnx` |
 | Size | 4,748,769 bytes |
-| Registered | Yes — the only entry in `models/registry.json` (v1) |
+| Registered | Yes — one of two entries in `models/registry.json` (v1) |
 
 **What it is.** PaddleOCR PP-OCRv5 mobile text detector (DBNet,
 mobile backbone) — an unmodified PaddleOCR export from the Hugging
@@ -98,8 +98,9 @@ start on a corrupt/missing model, remains the enforcement point).
 4 vCPU worker).** Text-det per tier: 62.7 ms (512) / 169.2 ms
 (1080p) / 231.4 ms (4K); batch 4x vs 4x single: 1.195x / 1.254x /
 1.329x. Full 4K image-job stage sum ≈ 1.82 s vs the NFR-2 30 s p95
-bar (~16.5x margin; inpaint is a tiles proxy — re-run when P2-045
-lands). Golden gate (P2-042): tight-box IoU `>= 0.5`, 31/32 text
+bar (~16.5x margin; inpaint is a tiles proxy — single-tile cost
+now measured in the LaMa card, 7.6–9.7 s per 512 tile on this VM;
+the full-job re-run waits for P2-046 tiles). Golden gate (P2-042): tight-box IoU `>= 0.5`, 31/32 text
 fixtures, min non-miss tight IoU 0.5394. `just eval` baseline
 unchanged: TP 32 / FP 6 / FN 0.
 
@@ -283,38 +284,85 @@ validation set, and the trained model do not exist yet.
 
 ---
 
-## big-lama (LaMa inpainting) — PLANNED (not registered, P2-045 owns it)
+## big-lama (LaMa inpainting) — SHIPPED (the inpainter, P2-045)
 
 | Field | Value |
 | --- | --- |
-| model_id | — (no pin yet; the quality-policy report label is `"lama-fp16-v1"`, not a model id) |
-| File | — (none registered) |
-| sha256 (pinned) | — (none) |
-| License | — (none recorded) |
-| Source | — (none chosen) |
-| Registered | **No** — no LaMa entry in `models/registry.json` |
+| model_id | `big-lama` |
+| File | `lama_fp32.onnx` |
+| sha256 (pinned) | `1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6` |
+| License | `Apache-2.0` |
+| Source | `https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx` |
+| Size | 208,044,816 bytes |
+| Registered | Yes — one of two entries in `models/registry.json` (v1) |
 
-**What the kit says.** LaMa (big-lama) ONNX is the inpainting
-primary, tiled `<= 1024 px` with overlap blend (tech stack); FR-D-05
-requires LaMa-class ONNX inpainting tiled for large images, with an
-in-house diffusion fallback. P2-045 (LaMa ONNX runner) owns the
-model choice + pin + probe — none of source, sha256, license,
-shapes, or thresholds is known yet, and none is invented here.
+**What it is.** LaMa (big-lama) — the `Carve/LaMa-ONNX`
+`lama_fp32.onnx` export of advimman/lama, the canonical community
+export, Apache-2.0. The sha above was measured from the real
+artifact downloaded on 2026-12-08 (ADR-0107 §1). The alternative
+`smile-forge/big-lama-onnx` (dynamic H/W) was rejected for the v1
+pin — its Fourier units are rewritten as matrix products and the
+repo is newer/less-vetted; it is the P2-046/P2-053 revisit candidate
+if the 512-resize proves too lossy.
 
-**What already exists around it.** The tile planner (P2-016,
-ADR-0084): LaMa inpaints at most 1024 px per side, so a mask bigger
-than one tile is split into a grid of tiles, each fed to the model
-separately and blended back (the P2-049 paste-back consumes the
-plan). The fallback inpainting is implemented in-crate
-(deterministic, property-tested); OpenCV never enters the build.
-The registry's 1 GiB per-download cap was sized with LaMa in mind
-(largest foreseen v1 model ~150 MB, ~6x headroom).
+**Shapes.** Input `image`, f32 `[1, 3, 512, 512]`, RGB /255, and
+`mask`, f32 `[1, 1, 512, 512]`, 1 = remove. Output `output`, f32
+`[1, 3, 512, 512]`, RGB 0–255. FIXED 512x512 — the runner scales
+the max side to 512 and black-pads the other side (P2-046's tile
+engine owns the native-resolution path for large images). The
+model reports no version (`i64::MAX` = unset, like PP-OCRv5), so
+it contributes no `model_versions` entry. Preprocess: scale + pad
+to 512, mask binarized at `>= 0.5`; postprocess: clip + round to
+u8, crop the pad, resize back, composite — model pixels inside
+the mask, original pixels outside (bit-exact outside by
+construction).
 
-**Capabilities, plainly.** No inpainting model ships yet. The tile
-plan and the in-crate fallback exist; the runner and the model do
-not. The full 4K image-job budget in the DBNet card above (~1.82 s
-vs the NFR-2 30 s bar) uses a tiles proxy for inpaint and must be
-re-run when P2-045 lands.
+**Thresholds (in core config, `.env.example` + runbook + config
+table).**
+
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `PF_ENGINE_INPAINT_FP16` | `false` | `true` \| `false` | Run the fp16 model (`big-lama-fp16`) instead of fp32 |
+
+The fp16 artifact is a DIFFERENT file (`lama_fp16.onnx`, 106 MB)
+— the flag selects its registry entry, it never converts fp32 at
+runtime. No fp16 entry is pinned yet, so `true` fails closed with
+`ModelNotRegistered` until a follow-up pins + measures it.
+
+**Where it runs.** `LamaInpainter` in `crates/engine/src/inpaint.rs`
+(`OrtRuntime` + `InpaintConfig`); built via `build_inpainter`
+(registry lookup by model id, missing entry fails closed).
+`models_health()` verifies it for `/readyz` like every registered
+model. No production caller yet — the pipeline wires the inpainter
+in Phase 3 (the parse-only precedent). The local copy used by
+tests lives at `.scratch/p2-045/`.
+
+**Measured (P2-045 probe + integration test, this VM — 1.5 shared
+CPUs, not the NFR-2 4 vCPU worker).** Determinism: same input
+twice → bit-identical, max abs diff 0.0 (FR-D-06). Inference
+7.6–9.7 s per 512 image on this VM. Flat-gradient fixture
+(40x20 mark): masked-region PSNR 39.97 dB in the Rust integration
+test (probe: 40.97 dB — the 1 dB delta is rounding-convention
+noise between the Python probe and the Rust runner, not a model
+difference), masked SSIM 0.9841, mean abs err 2.16, max abs err 4
+in the probe — the integration test gates this construction at
+38 dB. Noisy-fixture masked PSNR 19.06/19.59 dB (measured, not
+gated — exact noise is irreproducible, NOT a model failure).
+`just eval` baseline unchanged: TP 32 / FP 6 / FN 0.
+
+**Known limits.**
+
+- Fixed 512x512 input: any other size is scaled + padded, so a
+  4K image loses detail in one pass — P2-046 tiles it.
+- Masked-region quality is only gated on flat/gradient
+  backgrounds, where the 38 dB bar is honest and grounded; on
+  noisy fixtures the masked PSNR is reported, not gated.
+- The mask is binarized at `>= 0.5` after resize, so the
+  model-input mask matches the composite mask to sub-pixel
+  accuracy; the edge-aware composite in P2-049 owns seam
+  behaviour.
+- fp16 is flag-only: no fp16 model is pinned, and the flag fails
+  closed until one is.
 
 ---
 
