@@ -15,14 +15,13 @@ quality gates, observability. Provenance marks (C2PA) are preserved by
 default; stripping them is a gated feature, and invisible-watermark
 (SynthID-class) removal is research-only — see the compliance doc.
 
-## Status (2026-12-04)
+## Status (2026-12-08)
 
-**v0.4.0** released 2026-12-04 (tag `v0.4.0`) — epic E2.3 (Detection:
-template pack) is 10/10 tickets done, COMPLETE, Phase 2 at 32/102,
-248/672 overall (Phase 0: 105/108, Phase 1: 111/111). 1,687 tests green
-(`just verify`), CI #157 green on the P2-031 merge push; CI #158 (this
-merge) in progress; Commits #110 stays red (historical docs commit,
-not rewritten).
+**v0.5.0** released 2026-12-08 (tag `v0.5.0`) — epic E2.4 (Detection:
+text models) is 12/12 tickets done, COMPLETE, Phase 2 at 44/102,
+260/672 overall (Phase 0: 105/108, Phase 1: 111/111). 1,818 tests green
+(`just verify`), CI pending on the merge push (driver pushes main);
+Commits #110 stays red (historical docs commit, not rewritten).
 
 Live now: JWT auth + email verify, API keys (create/rotate/revoke,
 per-key rate limits), roles + permission matrix, plans/quota/feature
@@ -32,8 +31,8 @@ admin usage view + CSV export, reconciliation, abuse spike detection,
 support tooling (user view/lookup, quota grants, refund guidance,
 ticket notes), email preferences + 21-template matrix.
 
-Not built yet: the removal itself (Phase 2, E2.4 Detection: text
-models next — current ticket P2-033 ort runtime bootstrap) — job creation
+Not built yet: the removal itself (Phase 2, E2.5 Inpainting next —
+current ticket P2-045 LaMa ONNX runner) — job creation
 is a 501 stub, so no watermark can be removed yet. No console (Phase 4),
 no video pipeline (Phase 3), nothing deployed.
 
@@ -55,6 +54,15 @@ calibration, the template registry with versioning, the CPU path
 decision, template golden tests, and the detection perf bench (pipeline
 910.9 ms on 4K) — plus the template authoring guide — all parse-only /
 in-process so far, with no detector caller yet (E2.4).
+
+Live in E2.4: the ort runtime bootstrap, the model registry with
+download + sha256 verification, PP-OCRv5 DBNet text detection (tight-box
+IoU >= 0.5, 31/32 golden fixtures), the EAST alternative behind a flag,
+the overlay-vs-scene classifier, the detection result schema, batched
+inference, the threshold tuning harness, the YOLOv8n logo spike (NO-GO
+for v1 — training deferred, no GPU host), model golden tests, the
+detection perf bench (4K text-det 231 ms), and the model cards — all
+parse-only / in-process so far, with no inpainter caller yet (E2.5).
 
 ## Known limitations (measured, 2026-12-07)
 
