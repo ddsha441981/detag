@@ -10,6 +10,12 @@
 //! (template pass + text-det pass, ms per tier, per the benchmarks
 //! doc). The naive NCC kernel is too slow to bench at full res with
 //! the current `imageproc` implementation, so it is NOT faked here.
+//!
+//! P2-043 adds the text-det pass: `textdet/<tier>` (DBNet
+//! `detect_boxes` per tier) + `textdet_batch_4x/<tier>` (the batch
+//! leg WITH the text detector), both env-gated on
+//! `PF_ENGINE_MODELS_DIR` — CI has no model file, so without it they
+//! register nothing and `just bench` keeps working.
 
 #[path = "support.rs"]
 mod support;
@@ -137,6 +143,96 @@ fn bench_matcher_pipeline(c: &mut Criterion) {
     group.finish();
 }
 
+/// Build the real DBNet text detector when the model file is
+/// present; `None` (skip) when `PF_ENGINE_MODELS_DIR` is unset or
+/// the model file is absent — the P2-035/P2-042 env-gate (CI has no
+/// model file). Same `OrtConfig` as the P2-042 golden test
+/// (threads 2, arena on, CPU-only, pool 1).
+fn real_text_detector() -> Option<detag_engine::textdet::DbNetDetector> {
+    use detag_engine::ort_runtime::{OrtConfig, OrtRuntime};
+    use detag_engine::textdet::{DbNetDetector, TextDetConfig};
+    let models_dir = match std::env::var("PF_ENGINE_MODELS_DIR") {
+        Ok(dir) => std::path::PathBuf::from(dir),
+        Err(_) => {
+            eprintln!("SKIP: PF_ENGINE_MODELS_DIR not set (no model file in CI)");
+            return None;
+        }
+    };
+    let model_path = models_dir.join("PP-OCRv5_mobile_det_infer.onnx");
+    if !model_path.is_file() {
+        eprintln!("SKIP: model file absent at {}", model_path.display());
+        return None;
+    }
+    let config = OrtConfig {
+        threads: 2,
+        arena: true,
+        gpu: false,
+        pool_size: 1,
+    };
+    let runtime = OrtRuntime::new(config, &model_path).expect("runtime must init");
+    Some(DbNetDetector::new(runtime, TextDetConfig::default()).expect("detector must build"))
+}
+
+fn bench_textdet(c: &mut Criterion) {
+    // P2-043: the DBNet text-det cost per tier — `detect_boxes` on
+    // the decoded clean tier fixture (same fixtures as `pipeline/*`,
+    // worst-case full cost: a clean fixture exercises the whole
+    // detector, no early exit) — plus the batch leg WITH the text
+    // detector (`textdet_batch_4x/<tier>`). Both legs live in ONE
+    // function because ONNX Runtime allows only one environment per
+    // process — building the detector twice (one per bench fn) fails
+    // the second `OrtRuntime::new` with "only one environment is
+    // allowed per process" (bench smoke run 1, 2026-12-07).
+    // The image is decoded once at setup; the measured call is the
+    // detect itself. Env-gated on `PF_ENGINE_MODELS_DIR` (the
+    // P2-035/P2-042 pattern): CI has no model file, so without it
+    // this registers nothing and `just bench` keeps working.
+    let Some(detector) = real_text_detector() else {
+        eprintln!("SKIP: textdet benches need PF_ENGINE_MODELS_DIR with the PP-OCRv5 model");
+        return;
+    };
+    let mut group = c.benchmark_group("detect");
+    for (tier, file, _, _) in support::TIERS {
+        let img = support::decode_png(&support::load_fixture(file)).to_rgb8();
+        group.bench_function(format!("textdet/{tier}"), |b| {
+            b.iter(|| black_box(detector.detect_boxes(&img).expect("text-det runs")));
+        });
+    }
+    group.finish();
+    // Batch leg: compare against 4x the single-image cost
+    // (`pipeline/<tier>` + `textdet/<tier>`, same run): the batch
+    // runs the 4 images concurrently (one chunk per thread,
+    // ADR-0102 §2), so the gain is the parallelism, not shared
+    // work — per-image detection is inherently per-image.
+    // P2-039's `batch_4x/*` passes `None` (template-only); this leg
+    // measures the batch gain with text-det enabled.
+    use detag_engine::batch::{detect_batch, BatchConfig};
+    use detag_engine::template_pack::TemplatePack;
+    let pack = TemplatePack::load(&support::repo_root().join("templates").join("prod"))
+        .expect("prod pack loads");
+    let config = BatchConfig::default();
+    let mut group = c.benchmark_group("detect");
+    for (tier, file, _, _) in support::TIERS {
+        let bytes = support::load_fixture(file);
+        group.bench_function(format!("textdet_batch_4x/{tier}"), |b| {
+            b.iter_batched(
+                || {
+                    let img = support::decode_png(&bytes).to_rgba8();
+                    vec![img.clone(), img.clone(), img.clone(), img]
+                },
+                |images| {
+                    let refs: Vec<&image::RgbaImage> = images.iter().collect();
+                    black_box(
+                        detect_batch(&refs, &pack, &config, Some(&detector)).expect("batch runs"),
+                    );
+                },
+                BatchSize::SmallInput,
+            );
+        });
+    }
+    group.finish();
+}
+
 fn bench_batch(c: &mut Criterion) {
     // P2-039: one batched call over 4 copies of the tier fixture
     // (matcher-only — no text detector, the ONNX model is not a
@@ -173,6 +269,6 @@ fn bench_batch(c: &mut Criterion) {
 criterion_group!(
     name = benches;
     config = support::criterion();
-    targets = bench_detect_prologue, bench_pack_verify, bench_matcher, bench_matcher_pipeline, bench_batch
+    targets = bench_detect_prologue, bench_pack_verify, bench_matcher, bench_matcher_pipeline, bench_batch, bench_textdet
 );
 criterion_main!(benches);
