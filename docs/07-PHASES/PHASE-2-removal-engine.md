@@ -310,11 +310,11 @@
   - **AC:**
     - [x] budget math committed
 
-- [ ] **P2-044** — Model cards
+- [x] **P2-044** — Model cards
   - **Type:** docs · **Area:** engine/detect · **Est:** S · **Deps:** P2-043 · **Prio:** P1
   - **Spec:** docs/models.md per model: source, license, sha256, shapes, thresholds, known limits; capabilities stated plainly.
   - **AC:**
-    - [ ] cards committed
+    - [x] cards committed
 
 ---
 
