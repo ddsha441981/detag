@@ -9,6 +9,7 @@ pub mod detect;
 pub mod detection_result;
 pub mod encode;
 pub mod exif;
+pub mod fallback;
 pub mod feather;
 pub mod guards;
 pub mod hash;

@@ -332,11 +332,11 @@
   - **AC:**
     - [x] no-seam cases pass
 
-- [ ] **P2-047** — In-house diffusion fallback
+- [x] **P2-047** — In-house diffusion fallback
   - **Type:** feat · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-046 · **Prio:** P1
   - **Spec:** Deterministic push-pull/telea-style inpaint in-crate (pure Rust): runs when LaMa unavailable; property test outside-mask untouched; honest quality floors still enforced.
   - **AC:**
-    - [ ] fallback passes floors or honestly quality_fails
+    - [x] fallback passes floors or honestly quality_fails
 
 - [ ] **P2-048** — Color/illumination match
   - **Type:** feat · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-047 · **Prio:** P1
