@@ -31,6 +31,7 @@ pub mod spaces;
 pub mod suite;
 pub mod template_pack;
 pub mod textdet;
+pub mod tile_engine;
 pub mod tiles;
 pub mod visualizer;
 

@@ -1,7 +1,8 @@
 //! ONNX Runtime bootstrap (P2-033, ADR-0096, FR-D-02).
 //!
 //! The text-model runtime (DBNet-class detectors land in P2-035 on top
-//! of this): an [`OrtRuntime`] owns one ort [`Environment`] and a small
+//! of this): an [`OrtRuntime`] shares one process-wide ort
+//! [`Environment`] (see [`shared_environment`]) and owns a small
 //! pool of [`Session`]s built from a single model file, all sharing the
 //! same session options (intra-op threads, CPU arena, optimization
 //! level). Sessions are checked out with [`OrtRuntime::acquire`] and
@@ -25,7 +26,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use detag_core::config::Settings;
 use ort::session::{builder::GraphOptimizationLevel, Session};
@@ -183,9 +184,45 @@ pub struct OrtRuntime {
     /// fatal; P2-034's registry pins versions, P2-033 only reports).
     model_version: Option<i64>,
     /// Kept alive for the pool's lifetime: sessions borrow it.
-    _environment: ort::environment::Environment,
+    /// Shared process-wide (see [`shared_environment`]) — ort allows
+    /// exactly one `Environment` per process, so a second
+    /// [`OrtRuntime`] must reuse it, not build another.
+    _environment: Arc<ort::environment::Environment>,
     pool: Mutex<VecDeque<Session>>,
     available: Condvar,
+}
+
+/// The one ort [`Environment`] for this process (FLAKY-012, strike nineteen).
+///
+/// ort allows exactly one environment per process: a second
+/// `ort::init()...build()` while one lives fails with "only one
+/// environment is allowed per process". Every [`OrtRuntime`] (text
+/// detector, LaMa inpainter, tile engine — and, in production, the
+/// facade holding both at once) must therefore share this one
+/// environment instead of each building its own. Before this, two
+/// tests in one binary each building a runtime raced: whichever
+/// built second died (P2-046 verify attempt 3,
+/// `factory_flag_switch_works` vs `detector_runs_real_model_when_present`;
+/// the same race lurked in the `ort_runtime` and `inpaint` test
+/// binaries, which passed attempt 3 by luck).
+///
+/// The build is guarded by a mutex so two threads racing the first
+/// `new` cannot both build (one would fail against the other's
+/// live environment); a failed build caches nothing, so a later
+/// call retries instead of poisoning the process.
+fn shared_environment() -> Result<Arc<ort::environment::Environment>, OrtError> {
+    static ENVIRONMENT: OnceLock<Arc<ort::environment::Environment>> = OnceLock::new();
+    static INIT_LOCK: Mutex<()> = Mutex::new(());
+    if let Some(environment) = ENVIRONMENT.get() {
+        return Ok(Arc::clone(environment));
+    }
+    let _guard = INIT_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+    if let Some(environment) = ENVIRONMENT.get() {
+        return Ok(Arc::clone(environment));
+    }
+    let environment = Arc::new(ort::init().with_name("detag-engine").build()?);
+    let _ = ENVIRONMENT.set(Arc::clone(&environment));
+    Ok(environment)
 }
 
 impl OrtRuntime {
@@ -203,7 +240,7 @@ impl OrtRuntime {
         if !model_path.is_file() {
             return Err(OrtError::ModelMissing { path: model_path });
         }
-        let environment = ort::init().with_name("detag-engine").build()?;
+        let environment = shared_environment()?;
         let mut builder = Session::builder(&environment)?
             .with_intra_threads(config.resolved_threads())?
             .with_optimization_level(GraphOptimizationLevel::Level1)?

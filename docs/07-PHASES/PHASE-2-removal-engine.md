@@ -326,11 +326,11 @@
   - **AC:**
     - [x] fixture result within floors
 
-- [ ] **P2-046** — Tile engine
+- [x] **P2-046** — Tile engine
   - **Type:** feat · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-045 · **Prio:** P1
   - **Spec:** Execute tile plan: pad, infer, overlap blend (cosine feather), no seams (golden checks); memory bounded (peak tracked).
   - **AC:**
-    - [ ] no-seam cases pass
+    - [x] no-seam cases pass
 
 - [ ] **P2-047** — In-house diffusion fallback
   - **Type:** feat · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-046 · **Prio:** P1
