@@ -86,6 +86,23 @@ ADR-0105, ADR-0104).
   The P2-041 spike measured the heuristics' headroom, not a model's
   win: overall F1 0.1966 (TP 58 / FP 12 / FN 462), novel-logo F1
   0.0541 — so no trained model ships in v1.
+- **Tiled inpainting refuses images whose tile accumulator would
+  exceed 1 GiB.** The blend accumulator covers only the tiles'
+  union bbox at 16 B/px, and the estimated peak must fit under
+  the 1 GiB cap before any tile runs (ADR-0108 §4) — so a
+  full-mask 8000×8000 image (1 GiB accumulator alone) is refused
+  rather than OOM-killed. Typical masks are far smaller; the
+  per-job hard RSS budget (P2-054) will own the general cap.
+- **LaMa fills wide, full-span holes dark.** On a flat gradient,
+  a 224 px full-width band scores only ~19 dB masked PSNR even
+  single-pass (the middle of the hole comes out ~25 levels too
+  dark — the marked 40-grey drags the interior, and a full-span
+  mask leaves no lateral context), and the vertical twin scores
+  ~17 dB (ADR-0108 §6). Realistic marks (a 600×40 text line)
+  score 44 dB tiled. Wide full-span marks are a model limit,
+  not an engine defect: the tile engine must not degrade the
+  model, and on the strip fixture it beats the single pass by
+  ~20 dB.
 
 ## Docs
 
