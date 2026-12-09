@@ -1017,6 +1017,13 @@
 - Fix: test-only, `crates/core/src/db.rs` — bound 2050 -> 2500 ms (timeout + 500 ms slack) with a comment recording the CI-FAIL-043 measurement. A genuinely unbounded probe would take seconds-to-minutes, so 2500 ms still catches it. No product code touched. Validated locally: the single test 5/5 green (2.00 s each), full `cargo test -p detag-core --lib` 222 passed / 0 failed, `cargo fmt -p detag-core -- --check` clean, `cargo clippy -p detag-core --all-targets -- -D warnings` clean (exit 0, re-run after a transient first-run warning).
 - Status: fixed — waits on the next CI run for confirmation.
 
+### CI-FAIL-044 [bug] CI cargo-deny fail — serde 1.0.229 yanked (lock-only, not a product defect)
+- Date: 2026-12-09 · Ticket: (CI fix, owner's report 2026-12-09 ~11:41 IST) · Severity: S1 (cargo-deny red on main; gitleaks SUCCESS; image-size/smoke/verify still in progress at check time)
+- Symptom: CI run 48241512413 on 1c9d0da (P2-046 merge) — only the cargo-deny job failed (job 148089458539, step `Run EmbarkStudios/cargo-deny-action@v2`): `advisories FAILED, bans ok, licenses ok, sources ok`. Exactly three `error[yanked]` entries: serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229 (Cargo.lock:449-451).
+- Cause: PROVEN by local reproduction with cargo-deny 0.22.3 — the version CI's unpinned action installs (released 2026-12-03): 0.22.3 flags all three as yanked, while local 0.22.1 does not — 0.22.3's changelog (PR #942) changed yank-status parsing so those errors are now propagated. No `deny.toml` or `Cargo.lock` change happened between 84cfb31 (CI green) and 1c9d0da, so no ticket code caused this; serde 1.0.229 was yanked on crates.io after the lock was written and cargo resolves 1.0.230 as the replacement. NOT a product defect.
+- Fix: `cargo update -p serde` — Cargo.lock only, 1.0.229 -> 1.0.230 (serde + serde_core + serde_derive). Validated locally with cargo-deny 0.22.3: `cargo deny --all-features check` and plain `cargo deny check` both all-ok (advisories/bans/licenses/sources), plus `cargo check -p detag-core` clean. Same class as CI-FAIL-039 (lock-only bump for a yanked crate). Local cargo-deny copies updated to 0.22.3 to match CI (AGENTS.md rule: local follows when CI's unpinned action picks up a newer release).
+- Status: fixed — waits on the next CI run for confirmation.
+
 ## Closed issues (keep for history; prune to last 50)
 
 ### SCHEMA-DOC-001 [bug] `just test-lint-commits` red — schema-docs drift test hardcoded 20 tables, repo has 22 — FIXED
