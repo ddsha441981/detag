@@ -118,10 +118,15 @@ pub struct InpaintConfig {
     /// runtime. Default false (fp32); with no fp16 entry pinned the
     /// factory fails closed.
     pub fp16: bool,
-    /// Determinism seed (FR-D-06): recorded for the determinism
-    /// contract and consumed by stochastic backends (the P2-047
-    /// diffusion fallback). The LaMa forward pass uses no RNG, so
-    /// the seed does not change its output today. Default 0.
+    /// Determinism seed (FR-D-06): RESERVED, not consumed by any
+    /// production step today (P2-051, ADR-0113 §4). No production
+    /// inpaint step is stochastic — the LaMa forward pass uses no
+    /// RNG and the P2-047 Telea fallback is deterministic by
+    /// construction with no RNG — so the seed changes nothing in
+    /// the output; it is recorded for a future stochastic backend,
+    /// which must wire it explicitly and re-prove FR-D-06. The
+    /// P2-051 determinism test pins this: seed 42 hashes
+    /// identical to seed 0. Default 0.
     pub seed: u64,
 }
 

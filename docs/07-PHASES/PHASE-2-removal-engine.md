@@ -356,11 +356,11 @@
   - **AC:**
     - [x] retry uses hi-res
 
-- [ ] **P2-051** — Determinism tests
+- [x] **P2-051** — Determinism tests
   - **Type:** test · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-050 · **Prio:** P1
   - **Spec:** Same input+params+models twice = bit-identical output (FR-D-06); explicit RNG seeds.
   - **AC:**
-    - [ ] hash equality on fixtures
+    - [x] hash equality on fixtures
 
 - [ ] **P2-052** — Backend selection ADR + policy
   - **Type:** feat · **Area:** engine/inpaint · **Est:** S · **Deps:** P2-051 · **Prio:** P1
