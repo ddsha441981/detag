@@ -5,6 +5,7 @@ pub mod batch;
 pub mod budget;
 pub mod calibration;
 pub mod cli;
+pub mod colormatch;
 pub mod detect;
 pub mod detection_result;
 pub mod encode;
