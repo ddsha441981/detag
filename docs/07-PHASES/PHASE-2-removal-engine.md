@@ -338,11 +338,11 @@
   - **AC:**
     - [x] fallback passes floors or honestly quality_fails
 
-- [ ] **P2-048** — Color/illumination match
+- [x] **P2-048** — Color/illumination match
   - **Type:** feat · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-047 · **Prio:** P1
   - **Spec:** Post-inpaint low-frequency stats match (mean/std in LAB-ish space) to avoid tone patches; golden halo tests.
   - **AC:**
-    - [ ] tone-shift cases pass
+    - [x] tone-shift cases pass
 
 - [ ] **P2-049** — Edge-aware composite
   - **Type:** feat · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-048 · **Prio:** P1
