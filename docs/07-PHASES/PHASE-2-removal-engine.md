@@ -344,11 +344,11 @@
   - **AC:**
     - [x] tone-shift cases pass
 
-- [ ] **P2-049** — Edge-aware composite
+- [x] **P2-049** — Edge-aware composite
   - **Type:** feat · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-048 · **Prio:** P1
   - **Spec:** Paste-back with feather + optional Poisson-lite guidance; artifact checklist cases (gradient backgrounds, textured regions).
   - **AC:**
-    - [ ] artifact cases pass
+    - [x] artifact cases pass
 
 - [ ] **P2-050** — Hi-res mode for large masks
   - **Type:** feat · **Area:** engine/inpaint · **Est:** S · **Deps:** P2-049 · **Prio:** P1
