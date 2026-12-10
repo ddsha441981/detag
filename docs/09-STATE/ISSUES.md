@@ -1024,6 +1024,13 @@
 - Fix: `cargo update -p serde` — Cargo.lock only, 1.0.229 -> 1.0.230 (serde + serde_core + serde_derive). Validated locally with cargo-deny 0.22.3: `cargo deny --all-features check` and plain `cargo deny check` both all-ok (advisories/bans/licenses/sources), plus `cargo check -p detag-core` clean. Same class as CI-FAIL-039 (lock-only bump for a yanked crate). Local cargo-deny copies updated to 0.22.3 to match CI (AGENTS.md rule: local follows when CI's unpinned action picks up a newer release).
 - Status: fixed — waits on the next CI run for confirmation.
 
+### CI-FAIL-045 [bug] CI cargo-deny fail — ecdsa 0.17.0 yanked, 55 s into the run (lock-only, not a product defect)
+- Date: 2026-12-10 · Ticket: (CI fix, owner's report 2026-12-10 ~08:24 IST) · Severity: S1 (cargo-deny red on main; gitleaks/smoke/image-size SUCCESS; verify in progress at check time)
+- Symptom: CI run 48453277159 on cd53c57 (P2-048 merge) — only the cargo-deny job failed (job 148834632341, step `Run EmbarkStudios/cargo-deny-action@v2`, 02:02:48Z -> 02:03:22Z, 34 s of deny runtime): `advisories FAILED, bans ok, licenses ok, sources ok`. Exactly one `error[yanked]` entry: ecdsa 0.17.0 (Cargo.lock:165), pulled in via aws-sigv4 -> aws-sdk-s3 and p256 0.14.0.
+- Cause: PROVEN by local reproduction with cargo-deny 0.22.3 — but only after clearing the stale sparse-index cache (`~/.cargo/registry/index/*/​.cache`, newest entry Dec 9 06:27 UTC, before the yank): the first local run passed because the cache did not know about the yank yet; after the clear, the fresh fetch flags ecdsa 0.17.0 as yanked exactly like CI. No `deny.toml` or `Cargo.lock` change happened between 6b1ce5a (CI green) and cd53c57, so no ticket code caused this; ecdsa 0.17.0 was yanked on crates.io after the lock was written and cargo resolves 0.17.1 as the replacement. NOT a product defect. Lesson (AGENTS.md): a stale index cache hides yanks — clear it before trusting a local deny repro of a CI failure.
+- Fix: `cargo update -p ecdsa` — Cargo.lock only, 0.17.0 -> 0.17.1. Validated locally with cargo-deny 0.22.3 (fresh index cache): `cargo deny --all-features check` and plain `cargo deny check` both all-ok (advisories/bans/licenses/sources), plus `cargo check -p detag-storage` clean (the crate that uses ecdsa via aws-sdk-s3). Same class as CI-FAIL-039/044 (lock-only bump for a yanked crate).
+- Status: fixed — waits on the next CI run for confirmation.
+
 ## Closed issues (keep for history; prune to last 50)
 
 ### SCHEMA-DOC-001 [bug] `just test-lint-commits` red — schema-docs drift test hardcoded 20 tables, repo has 22 — FIXED
