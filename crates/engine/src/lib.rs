@@ -15,6 +15,7 @@ pub mod fallback;
 pub mod feather;
 pub mod guards;
 pub mod hash;
+pub mod hires;
 pub mod icc;
 pub mod inpaint;
 pub mod intake;

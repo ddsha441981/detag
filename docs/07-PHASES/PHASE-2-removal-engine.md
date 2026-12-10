@@ -350,11 +350,11 @@
   - **AC:**
     - [x] artifact cases pass
 
-- [ ] **P2-050** — Hi-res mode for large masks
+- [x] **P2-050** — Hi-res mode for large masks
   - **Type:** feat · **Area:** engine/inpaint · **Est:** S · **Deps:** P2-049 · **Prio:** P1
   - **Spec:** Mask area > threshold triggers hi-res tiled pass + multi-scale blend; auto-retry policy uses this (quality gate flow).
   - **AC:**
-    - [ ] retry uses hi-res
+    - [x] retry uses hi-res
 
 - [ ] **P2-051** — Determinism tests
   - **Type:** test · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-050 · **Prio:** P1
