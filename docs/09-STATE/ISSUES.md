@@ -1038,6 +1038,13 @@
 - Fix: `cargo update -p lettre` — lettre 0.11.24 -> 0.11.26 (plus its dep email-encoding 0.4.3 -> 0.4.4), Cargo.lock only (24 lines). Validated locally with cargo-deny 0.22.3: `cargo deny check` and `cargo deny --all-features check` both all-ok (advisories/bans/licenses/sources), plus `cargo test -p detag-mailer` green (59 passed, 0 failed). Same class as CI-FAIL-026 (lock-only bump for a lettre advisory with a safe upgrade).
 - Status: fixed — waits on the next CI run for confirmation.
 
+### CI-FAIL-047 [bug] cargo-deny fails — owned_ttf_parser 0.25.1 yanked on crates.io (lock-only, not a product defect)
+- Date: 2026-12-11 · Ticket: (CI run 48780644494 on ead3d81, the P2-053 merge; the previous run on bbdda1c was SUCCESS) · Severity: S1 (cargo-deny job runs on every push; main stays red until fixed)
+- Symptom: CI cargo-deny job 149967843809 FAILED in 52 s at the EmbarkStudios/cargo-deny-action step; verify, smoke, image-size and gitleaks all SUCCESS on the same run, Commits SUCCESS. PROVEN by local reproduction with cargo-deny 0.22.3 (`cargo deny --all-features check`, fresh sparse-index cache): exactly one error, `error[yanked]: detected yanked crate (try cargo update -p owned_ttf_parser)` — owned_ttf_parser 0.25.1 at Cargo.lock:335, via ab_glyph 0.2.32 <- imageproc 0.25.1 <- detag-engine. Bans, licenses, sources all ok.
+- Cause: owned_ttf_parser 0.25.1 was yanked on crates.io after the lock was written; no `deny.toml` or `Cargo.lock` change between bbdda1c (CI green) and ead3d81, so no ticket code caused this. NOT a product defect. Same class as CI-FAIL-039/044/045 (yanked crate in the lock). One wrinkle this time: the replacement 0.25.3 made `PreParsedSubtables.face` private (now a `face()` method), which breaks ab_glyph 0.2.32's direct field access (E0616, proven by `cargo check -p ab_glyph`), so the yank bump alone does not compile.
+- Fix: `cargo update -p owned_ttf_parser` (0.25.1 -> 0.25.3) plus `cargo update -p ab_glyph` (0.2.32 -> 0.2.33, the release adapted to the private field) — Cargo.lock only. Validated locally with cargo-deny 0.22.3 (fresh index cache): `cargo deny check` and `cargo deny --all-features check` both all-ok (advisories/bans/licenses/sources), plus `cargo check -p detag-engine` clean.
+- Status: fixed — waits on the next CI run for confirmation.
+
 ## Closed issues (keep for history; prune to last 50)
 
 ### SCHEMA-DOC-001 [bug] `just test-lint-commits` red — schema-docs drift test hardcoded 20 tables, repo has 22 — FIXED
