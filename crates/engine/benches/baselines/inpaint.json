@@ -2,17 +2,41 @@
   "baseline": "main",
   "bench": "inpaint",
   "estimates": {
-    "tiles_1080p": {
-      "mean_ns": 56279107.10206349,
-      "median_ns": 55590706.07142857
+    "single_1080p": {
+      "mean_ns": 5211769802.7,
+      "median_ns": 5179132345.0
     },
-    "tiles_4k": {
-      "mean_ns": 222740950.3,
-      "median_ns": 221074077.5
+    "single_4k": {
+      "mean_ns": 5514873022.7,
+      "median_ns": 5493413250.5
     },
-    "tiles_512": {
-      "mean_ns": 8982894.34406349,
-      "median_ns": 8629222.846666668
+    "single_512": {
+      "mean_ns": 5139564952.6,
+      "median_ns": 5081388502.5
+    },
+    "tile_1024": {
+      "mean_ns": 5220306738.3,
+      "median_ns": 5207497406.0
+    },
+    "tile_256": {
+      "mean_ns": 5188788183.8,
+      "median_ns": 5161983450.5
+    },
+    "tile_512": {
+      "mean_ns": 5146494875.6,
+      "median_ns": 5052733816.5
+    },
+    "tiled_1080p": {
+      "mean_ns": 15560665465.6,
+      "median_ns": 15556128008.5
+    },
+    "tiled_4k": {
+      "mean_ns": 30818183920.3,
+      "median_ns": 30835712902.5
+    },
+    "tiled_512": {
+      "mean_ns": 5133597395.0,
+      "median_ns": 5125412738.5
     }
   },
   "unit": "ns"

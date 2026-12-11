@@ -368,11 +368,11 @@
   - **AC:**
     - [x] policy unit-tested
 
-- [ ] **P2-053** — Inpaint perf bench
+- [x] **P2-053** — Inpaint perf bench
   - **Type:** feat · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-052 · **Prio:** P1
   - **Spec:** criterion: tiles/s by tile size, peak RSS, full-image 1080p/4K times; baseline recorded; 10% regression gate.
   - **AC:**
-    - [ ] baseline recorded
+    - [x] baseline recorded
 
 - [ ] **P2-054** — Memory caps
   - **Type:** feat · **Area:** engine/inpaint · **Est:** S · **Deps:** P2-053 · **Prio:** P1
