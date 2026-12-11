@@ -374,11 +374,11 @@
   - **AC:**
     - [x] baseline recorded
 
-- [ ] **P2-054** — Memory caps
+- [x] **P2-054** — Memory caps
   - **Type:** feat · **Area:** engine/inpaint · **Est:** S · **Deps:** P2-053 · **Prio:** P1
   - **Spec:** Hard RSS budget per job (config); breach fails fast PF-4005 (never OOM-kill); constrained-alloc test.
   - **AC:**
-    - [ ] breach fails fast
+    - [x] breach fails fast
 
 - [ ] **P2-055** — GPU feature flag
   - **Type:** feat · **Area:** engine/inpaint · **Est:** S · **Deps:** P2-054 · **Prio:** P1
