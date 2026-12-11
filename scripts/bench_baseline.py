@@ -62,12 +62,31 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 1
     found = collect(criterion_dir)
-    missing = [name for name in BENCHES if not found[name]]
+    # A bench with no new estimates keeps its committed baseline
+    # (P2-053): a model-gated bench (inpaint) registers no legs
+    # when PF_ENGINE_MODELS_DIR is absent — the nightly bench job
+    # runs `just bench` with no model file, and that must keep
+    # working instead of failing here. Only a bench with NEITHER
+    # new estimates NOR a committed file is an error.
+    missing = [
+        name
+        for name in BENCHES
+        if not found[name] and not (out_dir / f"{name}.json").is_file()
+    ]
     if missing:
         print(f"bench_baseline: no main baseline for: {', '.join(missing)}", file=sys.stderr)
         return 1
+    for name in BENCHES:
+        if not found[name]:
+            print(
+                f"bench_baseline: no new estimates for {name} "
+                f"(model-gated legs skipped?) — keeping committed {name}.json",
+                file=sys.stderr,
+            )
     out_dir.mkdir(parents=True, exist_ok=True)
     for name in BENCHES:
+        if not found[name]:
+            continue  # kept above; never overwrite with empty estimates
         path = out_dir / f"{name}.json"
         doc = {
             "bench": name,
