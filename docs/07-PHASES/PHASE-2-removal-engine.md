@@ -362,11 +362,11 @@
   - **AC:**
     - [x] hash equality on fixtures
 
-- [ ] **P2-052** — Backend selection ADR + policy
+- [x] **P2-052** — Backend selection ADR + policy
   - **Type:** feat · **Area:** engine/inpaint · **Est:** S · **Deps:** P2-051 · **Prio:** P1
   - **Spec:** ADR: LaMa primary, diffusion fallback, reasons + expected delta; choose_backend(mask, resolution, flags) policy function.
   - **AC:**
-    - [ ] policy unit-tested
+    - [x] policy unit-tested
 
 - [ ] **P2-053** — Inpaint perf bench
   - **Type:** feat · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-052 · **Prio:** P1
