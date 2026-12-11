@@ -443,6 +443,12 @@ pub struct Settings {
     /// fp32 at runtime. Default false (fp32); with no fp16 entry
     /// pinned the factory fails closed.
     pub engine_inpaint_fp16: bool,
+    /// Env: PF_ENGINE_JOB_RSS_CAP_MB — per-job hard RSS budget
+    /// in MiB (P2-054, ADR-0116): a job whose process RSS
+    /// crosses it fails fast PF-4005 instead of OOM-killing
+    /// the worker. 256..=65536. Default 2048 (~2x the 1026 MiB
+    /// 4K peak measured by the P2-053 bench).
+    pub engine_job_rss_cap_mb: u64,
     /// Env: PF_RESULTS_TTL_FREE_H — result retention, hours.
     pub results_ttl_free_h: u64,
     /// Env: PF_RESULTS_TTL_PRO_H — result retention, hours.
@@ -753,6 +759,7 @@ impl Default for Settings {
             engine_textdet: "dbnet".to_string(),
             engine_overlay_threshold: 0.30,
             engine_inpaint_fp16: false,
+            engine_job_rss_cap_mb: 2048,
             results_ttl_free_h: 6,
             results_ttl_pro_h: 24,
             results_ttl_business_h: 72,
@@ -903,6 +910,7 @@ const FIELD_VARS: &[(&str, &str)] = &[
     ("engine_textdet", "PF_ENGINE_TEXTDET"),
     ("engine_overlay_threshold", "PF_ENGINE_OVERLAY_THRESHOLD"),
     ("engine_inpaint_fp16", "PF_ENGINE_INPAINT_FP16"),
+    ("engine_job_rss_cap_mb", "PF_ENGINE_JOB_RSS_CAP_MB"),
     ("results_ttl_free_h", "PF_RESULTS_TTL_FREE_H"),
     ("results_ttl_pro_h", "PF_RESULTS_TTL_PRO_H"),
     ("results_ttl_business_h", "PF_RESULTS_TTL_BUSINESS_H"),
@@ -1151,6 +1159,7 @@ impl Settings {
             engine_textdet: field!(engine_textdet, String),
             engine_overlay_threshold: field!(engine_overlay_threshold, f32),
             engine_inpaint_fp16: field!(engine_inpaint_fp16, bool),
+            engine_job_rss_cap_mb: field!(engine_job_rss_cap_mb, u64),
             results_ttl_free_h: field!(results_ttl_free_h, u64),
             results_ttl_pro_h: field!(results_ttl_pro_h, u64),
             results_ttl_business_h: field!(results_ttl_business_h, u64),
@@ -1475,6 +1484,12 @@ impl Settings {
             invalid(
                 "PF_ENGINE_TEXTDET",
                 "must be \"dbnet\" or \"east\"".to_string(),
+            );
+        }
+        if !(256..=65536).contains(&self.engine_job_rss_cap_mb) {
+            invalid(
+                "PF_ENGINE_JOB_RSS_CAP_MB",
+                "must be 256..=65536".to_string(),
             );
         }
         if !(0.0..=1.0).contains(&self.engine_overlay_threshold) {
@@ -1892,6 +1907,7 @@ mod tests {
         "PF_ENGINE_TEXTDET",
         "PF_ENGINE_OVERLAY_THRESHOLD",
         "PF_ENGINE_INPAINT_FP16",
+        "PF_ENGINE_JOB_RSS_CAP_MB",
         "PF_RESULTS_TTL_FREE_H",
         "PF_RESULTS_TTL_PRO_H",
         "PF_RESULTS_TTL_BUSINESS_H",
@@ -2016,6 +2032,7 @@ mod tests {
         assert_eq!(s.engine_textdet, "dbnet");
         assert_eq!(s.engine_overlay_threshold, 0.30);
         assert!(!s.engine_inpaint_fp16);
+        assert_eq!(s.engine_job_rss_cap_mb, 2048);
         assert_eq!(s.results_ttl_free_h, 6);
         assert_eq!(s.results_ttl_pro_h, 24);
         assert_eq!(s.results_ttl_business_h, 72);
@@ -2146,6 +2163,30 @@ mod tests {
                     assert_eq!(got, "PF_ENGINE_INPAINT_FP16")
                 }
                 other => panic!("expected Invalid for PF_ENGINE_INPAINT_FP16, got: {other}"),
+            }
+        }
+    }
+
+    /// Job RSS cap var (P2-054, ADR-0116): env value parses,
+    /// out-of-range values are rejected naming the var (boot
+    /// fail-closed).
+    #[test]
+    fn engine_job_rss_cap_mb_parses_and_validates() {
+        {
+            let _env = clean_env();
+            env::set_var("PF_ENGINE_JOB_RSS_CAP_MB", "1024");
+            let s = Settings::load_from(None).expect("cap env must load");
+            assert_eq!(s.engine_job_rss_cap_mb, 1024);
+        }
+        for value in ["255", "65537"] {
+            let _env = clean_env();
+            env::set_var("PF_ENGINE_JOB_RSS_CAP_MB", value);
+            let err = Settings::load_from(None).expect_err("out of range must fail");
+            match &err {
+                ConfigError::Invalid { var: got, .. } => {
+                    assert_eq!(got, "PF_ENGINE_JOB_RSS_CAP_MB")
+                }
+                other => panic!("expected Invalid for PF_ENGINE_JOB_RSS_CAP_MB, got: {other}"),
             }
         }
     }

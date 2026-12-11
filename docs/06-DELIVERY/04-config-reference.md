@@ -41,6 +41,7 @@
 | `PF_DOMAIN` | `localhost` | caddy (compose) |
 | `PF_ENGINE_GPU` | `0` | worker/engine |
 | `PF_ENGINE_INPAINT_FP16` | `false` | worker/engine |
+| `PF_ENGINE_JOB_RSS_CAP_MB` | `2048` | worker/engine |
 | `PF_ENGINE_MODELS_DIR` | `./models` | worker/engine |
 | `PF_ENGINE_ORT_ARENA` | `true` | worker/engine |
 | `PF_ENGINE_ORT_POOL_SIZE` | `2` | worker/engine |
