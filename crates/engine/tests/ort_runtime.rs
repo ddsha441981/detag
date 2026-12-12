@@ -93,3 +93,38 @@ fn pool_blocks_while_exhausted_then_releases() {
     });
     assert_eq!(runtime.free_sessions(), 1);
 }
+
+/// P2-055 flag-gated GPU smoke (AC: "flag-gated smoke green (if GPU
+/// present)"). Runs ONLY on a GPU host: built with `--features gpu`
+/// AND `PF_ENGINE_GPU_SMOKE=1` in the environment (the operator
+/// asserts a CUDA device is present). Everywhere else it is a
+/// no-op pass — CPU remains the default supported path, and the
+/// provider-selection matrix is unit-tested in ort_runtime.rs.
+/// On a GPU host it proves the warm pool boots on CUDA and a
+/// session runs Identity [2.5] -> [2.5] through the CUDA EP.
+#[test]
+fn gpu_smoke_when_flagged() {
+    #[cfg(feature = "gpu")]
+    {
+        if std::env::var("PF_ENGINE_GPU_SMOKE").as_deref() != Ok("1") {
+            return;
+        }
+        use detag_engine::ort_runtime::ExecutionProviderKind;
+        let config = OrtConfig {
+            gpu: true,
+            ..test_config()
+        };
+        let runtime = OrtRuntime::new(config, fixture_path()).expect("gpu runtime must init");
+        assert_eq!(runtime.provider(), ExecutionProviderKind::Cuda);
+        assert_eq!(runtime.free_sessions(), 2, "warm pool built eagerly");
+        let mut guard = runtime.acquire();
+        let input =
+            Tensor::<f32>::from_array((Shape::new([1]), vec![2.5f32])).expect("tensor must build");
+        let mut outputs = guard.run(inputs![input]).expect("gpu run must succeed");
+        let out = outputs.remove("output").expect("output");
+        let (_shape, values) = out
+            .try_extract_tensor::<f32>()
+            .expect("output must extract");
+        assert_eq!(values, &[2.5f32]);
+    }
+}

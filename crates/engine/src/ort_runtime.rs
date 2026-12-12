@@ -9,12 +9,20 @@
 //! returned on drop, so concurrent inferences never share one session
 //! object even though `Session` itself is `Send + Sync`.
 //!
-//! CPU is the compiled-in default. GPU is requested with
-//! `PF_ENGINE_GPU > 0` (`Settings::feature_flags().gpu`) and FAILS
-//! CLOSED here: this build has no CUDA execution provider compiled in
-//! (the `cuda` ort feature would swap the downloaded ONNX Runtime
-//! binaries for the GPU build — ADR-0096 §4), so a GPU request is a
-//! typed [`OrtError::GpuUnavailable`], never a silent CPU fallback.
+//! CPU is the default supported path (P2-055, ADR-0117). CUDA needs
+//! BOTH halves of the flag: the opt-in `gpu` cargo feature (which
+//! compiles ort's CUDA execution provider in — and swaps the
+//! downloaded ONNX Runtime binaries for the GPU build, so it must
+//! never be a default) AND `PF_ENGINE_GPU > 0` at runtime
+//! (`Settings::feature_flags().gpu`). A runtime GPU request on a
+//! build without the feature FAILS CLOSED with a typed
+//! [`OrtError::GpuUnavailable`], never a silent CPU fallback; with
+//! the feature, the CUDA provider is registered with
+//! `error_on_failure`, so a GPU host whose CUDA stack is broken
+//! also fails at session build instead of quietly running CPU. The
+//! session pool is the warm pool: every session is built eagerly
+//! in [`OrtRuntime::new`], so CUDA context/graph setup is paid at
+//! boot, not on the first job.
 //!
 //! The ONNX Runtime dylibs come from the `ort` crate's
 //! `download-binaries` feature on machines that reach the pyke CDN.
@@ -48,8 +56,9 @@ pub enum OrtError {
     SessionBuild(#[from] ort::Error),
     /// GPU was requested (`PF_ENGINE_GPU > 0`) but this build has no
     /// CUDA execution provider compiled in. Fail-closed: run CPU-only
-    /// (`PF_ENGINE_GPU=0`) or build the GPU variant (ADR-0096 §4).
-    #[error("GPU requested (PF_ENGINE_GPU > 0) but no CUDA execution provider is compiled in; this build is CPU-only")]
+    /// (`PF_ENGINE_GPU=0`) or build with `--features gpu` on a GPU
+    /// host (P2-055, ADR-0117).
+    #[error("GPU requested (PF_ENGINE_GPU > 0) but no CUDA execution provider is compiled in; build with --features gpu on a GPU host, or set PF_ENGINE_GPU=0")]
     GpuUnavailable,
     /// The [`OrtConfig`] itself is out of range (threads > 32,
     /// pool size outside 1..=16). `Settings::validate` rejects
@@ -65,6 +74,46 @@ impl From<ort::Error<ort::session::builder::SessionBuilder>> for OrtError {
     /// failure. Without this, `?` on `with_*` calls cannot convert.
     fn from(err: ort::Error<ort::session::builder::SessionBuilder>) -> Self {
         OrtError::SessionBuild(ort::Error::from(err))
+    }
+}
+
+/// Which execution provider a runtime's sessions run on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutionProviderKind {
+    /// The default supported path (ADR-0093/ADR-0117).
+    Cpu,
+    /// NVIDIA CUDA, opt-in via the `gpu` cargo feature +
+    /// `PF_ENGINE_GPU > 0`.
+    Cuda,
+}
+
+impl ExecutionProviderKind {
+    /// Stable lowercase name for logs/metrics.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Cuda => "cuda",
+        }
+    }
+}
+
+/// Whether the CUDA execution provider is compiled into this build
+/// (the opt-in `gpu` cargo feature, P2-055).
+pub const CUDA_COMPILED: bool = cfg!(feature = "gpu");
+
+/// Decide the provider from the two halves of the GPU flag.
+/// CPU unless GPU was requested; a GPU request without the
+/// compiled-in CUDA provider fails closed — never a silent CPU
+/// fallback (the operator asked for GPU and must learn they did
+/// not get it).
+pub fn select_provider(
+    gpu_requested: bool,
+    cuda_compiled: bool,
+) -> Result<ExecutionProviderKind, OrtError> {
+    match (gpu_requested, cuda_compiled) {
+        (false, _) => Ok(ExecutionProviderKind::Cpu),
+        (true, true) => Ok(ExecutionProviderKind::Cuda),
+        (true, false) => Err(OrtError::GpuUnavailable),
     }
 }
 
@@ -141,6 +190,12 @@ impl OrtConfig {
             .unwrap_or(2)
             .clamp(1, ORT_THREADS_MAX)
     }
+
+    /// The provider this config selects on this build
+    /// ([`select_provider`] with [`CUDA_COMPILED`]).
+    pub fn provider(&self) -> Result<ExecutionProviderKind, OrtError> {
+        select_provider(self.gpu, CUDA_COMPILED)
+    }
 }
 
 /// A checked-out session. Derefs to [`Session`]; dropping it returns
@@ -178,6 +233,7 @@ impl Drop for OrtSessionGuard<'_> {
 /// from one model file with one shared option set.
 pub struct OrtRuntime {
     config: OrtConfig,
+    provider: ExecutionProviderKind,
     model_path: PathBuf,
     /// The model version read from the first session's metadata at
     /// init (`None` when the model carries no version — logged, not
@@ -226,27 +282,53 @@ fn shared_environment() -> Result<Arc<ort::environment::Environment>, OrtError> 
 }
 
 impl OrtRuntime {
-    /// Build the runtime: validate the config, fail closed on a GPU
-    /// request, check the model file exists, then build
-    /// `config.pool_size` sessions from it with the shared options
-    /// (threads, CPU arena, `Level1` optimization, CPU provider).
-    /// Logs the model version at init (the P2-033 AC).
+    /// Build the runtime: validate the config, select the provider
+    /// (fail closed on a GPU request this build cannot serve),
+    /// check the model file exists, then build `config.pool_size`
+    /// sessions from it with the shared options (threads, CPU
+    /// arena, `Level1` optimization, selected provider) — eagerly,
+    /// so the pool is warm before the first job. Logs the model
+    /// version + provider at init (the P2-033 AC).
     pub fn new(config: OrtConfig, model_path: impl AsRef<Path>) -> Result<Self, OrtError> {
         config.validate()?;
-        if config.gpu {
-            return Err(OrtError::GpuUnavailable);
-        }
+        let provider = config.provider()?;
         let model_path = model_path.as_ref().to_path_buf();
         if !model_path.is_file() {
             return Err(OrtError::ModelMissing { path: model_path });
         }
         let environment = shared_environment()?;
+        // CPU EP is always registered last: ops CUDA cannot run
+        // still execute (ONNX Runtime partitions the graph), but
+        // the CUDA registration itself is `error_on_failure` — a
+        // broken CUDA stack fails session build, never a silent
+        // all-CPU pool behind a GPU flag.
+        let cpu_ep = ort::ep::CPU::default()
+            .with_arena_allocator(config.arena)
+            .build();
+        let eps = match provider {
+            ExecutionProviderKind::Cpu => vec![cpu_ep],
+            ExecutionProviderKind::Cuda => {
+                #[cfg(feature = "gpu")]
+                {
+                    vec![
+                        ort::ep::CUDA::default()
+                            .with_device_id(0)
+                            .build()
+                            .error_on_failure(),
+                        cpu_ep,
+                    ]
+                }
+                #[cfg(not(feature = "gpu"))]
+                {
+                    // Unreachable: select_provider already refused.
+                    return Err(OrtError::GpuUnavailable);
+                }
+            }
+        };
         let mut builder = Session::builder(&environment)?
             .with_intra_threads(config.resolved_threads())?
             .with_optimization_level(GraphOptimizationLevel::Level1)?
-            .with_execution_providers([ort::ep::CPU::default()
-                .with_arena_allocator(config.arena)
-                .build()])?;
+            .with_execution_providers(eps)?;
         let mut sessions = VecDeque::with_capacity(config.pool_size);
         for _ in 0..config.pool_size {
             sessions.push_back(builder.commit_from_file(&model_path)?);
@@ -264,11 +346,12 @@ impl OrtRuntime {
             threads = config.resolved_threads(),
             arena = config.arena,
             pool_size = config.pool_size,
-            provider = "cpu",
+            provider = provider.as_str(),
             "ort runtime initialized",
         );
         Ok(Self {
             config,
+            provider,
             model_path,
             model_version,
             _environment: environment,
@@ -280,6 +363,11 @@ impl OrtRuntime {
     /// The config this runtime was built with.
     pub fn config(&self) -> OrtConfig {
         self.config
+    }
+
+    /// The execution provider this pool's sessions run on.
+    pub fn provider(&self) -> ExecutionProviderKind {
+        self.provider
     }
 
     /// The model file the pool was built from.
@@ -334,6 +422,34 @@ mod tests {
     }
 
     #[test]
+    fn select_provider_covers_the_flag_matrix() {
+        // No request: CPU, feature or not (CPU is the default
+        // supported path even on a GPU build).
+        assert_eq!(
+            select_provider(false, false).expect("cpu"),
+            ExecutionProviderKind::Cpu
+        );
+        assert_eq!(
+            select_provider(false, true).expect("cpu"),
+            ExecutionProviderKind::Cpu
+        );
+        // Both halves: CUDA.
+        assert_eq!(
+            select_provider(true, true).expect("cuda"),
+            ExecutionProviderKind::Cuda
+        );
+        // Request without the compiled provider: fail closed.
+        assert!(matches!(
+            select_provider(true, false),
+            Err(OrtError::GpuUnavailable)
+        ));
+        assert_eq!(ExecutionProviderKind::Cpu.as_str(), "cpu");
+        assert_eq!(ExecutionProviderKind::Cuda.as_str(), "cuda");
+        assert_eq!(CUDA_COMPILED, cfg!(feature = "gpu"));
+    }
+
+    #[cfg(not(feature = "gpu"))]
+    #[test]
     fn gpu_request_fails_closed_without_touching_disk() {
         // GpuUnavailable must win over ModelMissing: the GPU check
         // runs before the model file is even looked at.
@@ -346,6 +462,28 @@ mod tests {
             Ok(_) => panic!("gpu must fail"),
         };
         assert!(matches!(err, OrtError::GpuUnavailable), "got: {err}");
+    }
+
+    /// With the `gpu` feature compiled in, a GPU request passes
+    /// provider selection and reaches the model-file check (the
+    /// flag-gated smoke on a real GPU host is the integration
+    /// test; this proves selection does not refuse).
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn gpu_request_passes_selection_with_feature() {
+        let config = OrtConfig {
+            gpu: true,
+            ..test_config()
+        };
+        assert_eq!(
+            config.provider().expect("cuda selected"),
+            ExecutionProviderKind::Cuda
+        );
+        match OrtRuntime::new(config, "/does/not/exist.onnx") {
+            Err(OrtError::ModelMissing { .. }) => {}
+            Err(other) => panic!("expected ModelMissing, got: {other}"),
+            Ok(_) => panic!("missing model must fail"),
+        }
     }
 
     #[test]
