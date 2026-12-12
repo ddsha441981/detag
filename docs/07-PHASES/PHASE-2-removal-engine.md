@@ -386,11 +386,11 @@
   - **AC:**
     - [x] flag-gated smoke green (if GPU present)
 
-- [ ] **P2-056** — INT8 quantized spike
+- [x] **P2-056** — INT8 quantized spike
   - **Type:** spike · **Area:** engine/inpaint · **Est:** S · **Deps:** P2-055 · **Prio:** P1
   - **Spec:** Quantized LaMa eval: speed vs SSIM delta; ADR go/no-go; never ship below-floor output.
   - **AC:**
-    - [ ] ADR with numbers
+    - [x] ADR with numbers
 
 - [ ] **P2-057** — Inpaint golden suite
   - **Type:** test · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-056 · **Prio:** P1
