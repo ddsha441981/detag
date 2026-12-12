@@ -398,11 +398,11 @@
   - **AC:**
     - [x] suite green
 
-- [ ] **P2-058** — Inpainting guide
+- [x] **P2-058** — Inpainting guide
   - **Type:** docs · **Area:** engine/inpaint · **Est:** S · **Deps:** P2-057 · **Prio:** P1
   - **Spec:** Pipeline diagram, knob table, backend selection, determinism statement, memory math.
   - **AC:**
-    - [ ] guide committed
+    - [x] guide committed
 
 ---
 
