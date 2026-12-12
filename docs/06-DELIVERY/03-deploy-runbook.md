@@ -291,6 +291,28 @@ in a real inbox.
 | `PF_TEST_CONTAINERS` | tests | (empty = skip) | testcontainers leg of the api integration suite (harness.rs); `1` runs it against real postgres/redis containers in CI |
 | `PF_WEB_ORIGIN` | api | (empty = CORS off) | the single browser origin allowed cross-origin (P0-065); empty disables CORS entirely; dev console: `http://localhost:3000` |
 
+### GPU (optional, P2-055 / ADR-0117)
+
+CPU is the default supported path — every number in this runbook
+assumes it. CUDA is for a GPU host only and needs BOTH halves:
+build the worker with the opt-in `gpu` cargo feature
+(`cargo build -p detag-worker --features detag-engine/gpu` — this
+swaps ort's ONNX Runtime binaries for the GPU build, so never ship
+that binary to a CPU host) and set `PF_ENGINE_GPU=1`. Either half
+alone does not enable GPU: `PF_ENGINE_GPU > 0` on a CPU build
+fails closed at engine init, and a GPU build with
+`PF_ENGINE_GPU=0` runs CPU. Sessions are a warm pool (built
+eagerly at boot, `PF_ENGINE_ORT_POOL_SIZE`), so CUDA setup is paid
+at startup, not on the first job. When GPU helps: sustained
+throughput work — tiled 4K inpainting back-to-back, batch jobs,
+and the Phase 3 video pipeline (NFR-3) — where kernel time
+dominates host/device transfer. When it does not: single small
+images and template matching (ADR-0093, CPU-first by
+measurement), where transfer + launch overhead eats the win and
+the CPU path already meets its bars. Smoke on a GPU host:
+`PF_ENGINE_GPU_SMOKE=1 cargo test -p detag-engine --features gpu --test ort_runtime gpu_smoke_when_flagged`.
+The GPU-vs-CPU bench report is P5-030, if a GPU host exists by then.
+
 ## Release flow (cocogitto, P0-010)
 
 Releases are SemVer tags (`vMAJOR.MINOR.PATCH`) cut from `main` with

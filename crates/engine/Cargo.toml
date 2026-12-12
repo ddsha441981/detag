@@ -17,6 +17,13 @@ autobenches = false
 default = ["tiff"]
 tiff = ["image/tiff"]
 avif = ["image/avif", "image/avif-native"]
+gpu = ["ort/cuda"]
+# CUDA execution provider (P2-055, ADR-0117): opt-in ONLY. Enabling
+# it swaps ort's downloaded ONNX Runtime binaries for the GPU build,
+# which cannot load on CPU-only hosts/CI — so it is never a default
+# and CPU remains the default supported path. A GPU host builds with
+# `--features gpu` AND sets PF_ENGINE_GPU > 0; either alone is not
+# enough (runtime request without the feature fails closed).
 
 [dependencies]
 serde.workspace = true

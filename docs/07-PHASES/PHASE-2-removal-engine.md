@@ -380,11 +380,11 @@
   - **AC:**
     - [x] breach fails fast
 
-- [ ] **P2-055** — GPU feature flag
+- [x] **P2-055** — GPU feature flag
   - **Type:** feat · **Area:** engine/inpaint · **Est:** S · **Deps:** P2-054 · **Prio:** P1
   - **Spec:** CUDA provider + warm pool behind PF_ENGINE_GPU; CPU remains default supported path; flag-gated smoke; docs state when GPU helps.
   - **AC:**
-    - [ ] flag-gated smoke green (if GPU present)
+    - [x] flag-gated smoke green (if GPU present)
 
 - [ ] **P2-056** — INT8 quantized spike
   - **Type:** spike · **Area:** engine/inpaint · **Est:** S · **Deps:** P2-055 · **Prio:** P1
