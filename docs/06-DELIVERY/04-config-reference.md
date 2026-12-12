@@ -40,6 +40,7 @@
 | `PF_DISPOSABLE_EMAIL_DOMAINS` | `mailinator.com,guerrillamail.com,10minutemail.com,tempmail.com,yopmail.com` | api |
 | `PF_DOMAIN` | `localhost` | caddy (compose) |
 | `PF_ENGINE_GPU` | `0` | worker/engine |
+| `PF_ENGINE_GPU_SMOKE` | `0` | worker/engine |
 | `PF_ENGINE_INPAINT_FP16` | `false` | worker/engine |
 | `PF_ENGINE_JOB_RSS_CAP_MB` | `2048` | worker/engine |
 | `PF_ENGINE_MODELS_DIR` | `./models` | worker/engine |
