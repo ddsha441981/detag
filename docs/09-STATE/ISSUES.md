@@ -1045,6 +1045,13 @@
 - Fix: `cargo update -p owned_ttf_parser` (0.25.1 -> 0.25.3) plus `cargo update -p ab_glyph` (0.2.32 -> 0.2.33, the release adapted to the private field) — Cargo.lock only. Validated locally with cargo-deny 0.22.3 (fresh index cache): `cargo deny check` and `cargo deny --all-features check` both all-ok (advisories/bans/licenses/sources), plus `cargo check -p detag-engine` clean.
 - Status: fixed — waits on the next CI run for confirmation.
 
+### CI-FAIL-048 [bug] CI #189 verify + Commits fail — PF_ENGINE_GPU_SMOKE in .env.example with no runbook row (config-table drift, not a product defect)
+- Date: 2026-12-12 · Ticket: P2-055 (CI run 48926983601 + Commits run 48926983647 on 8e257e2, the P2-055 merge; CI #187/#188 on 7a1d055/70a69c6 were SUCCESS) · Severity: S1 (verify job runs on every push; main stays red until fixed)
+- Symptom: CI verify job 150479758576 FAILED at the config-table-check step (generated settings table drift); cargo-deny, gitleaks, image-size and smoke all SUCCESS on the same run. Commits lint-commits job 150479759006 FAILED at the Unit-test the linter step. PROVEN by local reproduction on the merged main: `python3 scripts/gen_config_table.py --check` fails with `gen-config-table FAIL: in .env.example but with no runbook row (no used-by): PF_ENGINE_GPU_SMOKE`, and the script unit tests (203 tests, DETAG_SKIP_CARGO_E2E=1) fail exactly one test with the same generator error. One root cause, both workflows.
+- Cause: P2-055 added PF_ENGINE_GPU_SMOKE=0 to .env.example (test-only GPU smoke gate, ADR-0117) but never added it to the worker/engine env row in docs/06-DELIVERY/03-deploy-runbook.md, so the generated settings table (docs/06-DELIVERY/04-config-reference.md) could not be built. Local `just verify` does not run config-table-check or the script unit tests, so the ticket's green verify did not catch it — the known local-vs-CI gap. NOT a product defect; the flag itself is test-only and defaults off.
+- Fix: add PF_ENGINE_GPU_SMOKE to the worker/engine runbook row (default 0, test-only note) and regenerate the config table with `python3 scripts/gen_config_table.py`. Validated locally: gen_config_table.py --check OK, env_check.py OK (example=124 code=120 runbook=124), test_gen_config_table.py 6/6 OK.
+- Status: fixed — waits on the next CI run for confirmation.
+
 ## Closed issues (keep for history; prune to last 50)
 
 ### SCHEMA-DOC-001 [bug] `just test-lint-commits` red — schema-docs drift test hardcoded 20 tables, repo has 22 — FIXED
