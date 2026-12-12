@@ -392,11 +392,11 @@
   - **AC:**
     - [x] ADR with numbers
 
-- [ ] **P2-057** — Inpaint golden suite
+- [x] **P2-057** — Inpaint golden suite
   - **Type:** test · **Area:** engine/inpaint · **Est:** M · **Deps:** P2-056 · **Prio:** P1
   - **Spec:** Per fixture: floors pass; artifact cases (halo, seam, tone shift) absent via metrics + perceptual distance.
   - **AC:**
-    - [ ] suite green
+    - [x] suite green
 
 - [ ] **P2-058** — Inpainting guide
   - **Type:** docs · **Area:** engine/inpaint · **Est:** S · **Deps:** P2-057 · **Prio:** P1
