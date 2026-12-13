@@ -44,9 +44,28 @@
 //! (`max(95, estimated)`), re-encode 4:4:4, and return the
 //! settings in a report struct for the quality report. ICC,
 //! EXIF and DPI preservation are P2-063..P2-065, not this path.
+//!
+//! P2-061 (ADR-0123) adds the PNG lossless path: encode at the
+//! source bit depth, decode the bytes back, and prove the
+//! untouched (unmasked) pixels are bit-exact by hashing the
+//! unmasked region of the reference and of the round-tripped
+//! output. A mismatch is PF-4006 — a pipeline bug, never a
+//! user-visible degradation — and the bad bytes are never
+//! returned. The mask the caller passes defines "untouched":
+//! pixels at or above [`PNG_MASK_THRESHOLD`] count as masked,
+//! so a feathered composite (P2-049) must pass the mask dilated
+//! by its feather radius, exactly the band ADR-0082 allows to
+//! change.
 
 use detag_core::media::MediaKind;
-use image::{codecs::jpeg::JpegEncoder, ColorType, DynamicImage};
+use image::{
+    codecs::{
+        jpeg::JpegEncoder,
+        png::{CompressionType, FilterType as PngFilterType, PngEncoder},
+    },
+    ColorType, DynamicImage, GrayImage, ImageBuffer, Pixel,
+};
+use sha2::{Digest, Sha256};
 use std::io::Cursor;
 
 /// JPEG re-encode quality floor (FR-Q-03). The P2-060 ladder may
@@ -776,6 +795,375 @@ fn parse_dqt_payload(
     Ok(())
 }
 
+// ---- P2-061 PNG lossless verify ----
+
+/// Mask values at or above this count as masked (filled);
+/// below it the pixel is untouched and must round-trip
+/// bit-exact. The same threshold the composite uses
+/// (P2-049), so one mask means one thing across the pipeline.
+pub const PNG_MASK_THRESHOLD: u8 = 128;
+
+/// The SHA-256 of an image's unmasked region, with the pixel
+/// counts that produced it. The hash input is canonical:
+/// a versioned header (dimensions, colour type, bit depth)
+/// followed by every unmasked pixel's samples in raster
+/// order (8-bit raw, 16-bit big-endian — PNG's own sample
+/// order), so two hashes are comparable only for the same
+/// shape and colour type, never by accident.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnmaskedRegionHash {
+    /// Lowercase hex SHA-256 of the unmasked region.
+    pub sha256: String,
+    /// Pixels below [`PNG_MASK_THRESHOLD`] (hashed).
+    pub unmasked_pixels: u64,
+    /// Pixels at or above [`PNG_MASK_THRESHOLD`] (skipped).
+    pub masked_pixels: u64,
+}
+
+/// The encode settings + lossless proof stored for the
+/// quality report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PngEncodeReport {
+    /// The validated policy settings used (`png lossless
+    /// 8-bit` / `16-bit`).
+    pub settings: EncodeSettings,
+    /// Output width in pixels (identical to the input).
+    pub width: u32,
+    /// Output height in pixels (identical to the input).
+    pub height: u32,
+    /// Bits per channel preserved: 8 or 16.
+    pub bit_depth: u8,
+    /// Colour type preserved exactly (no channel drop/add).
+    pub color: ColorType,
+    /// Untouched pixels proven bit-exact.
+    pub unmasked_pixels: u64,
+    /// Masked pixels (may differ from the reference).
+    pub masked_pixels: u64,
+    /// SHA-256 of the unmasked region — identical for the
+    /// reference and the decoded output, or the encode
+    /// would have failed with PF-4006.
+    pub unmasked_sha256: String,
+    /// Output byte length, for the size-ratio record.
+    pub output_bytes: usize,
+}
+
+impl PngEncodeReport {
+    /// One-line settings summary for logs and the report.
+    pub fn summary(&self) -> String {
+        format!(
+            "{} (unmasked {} px bit-exact, sha256 {})",
+            self.settings.summary(),
+            self.unmasked_pixels,
+            &self.unmasked_sha256[..12]
+        )
+    }
+}
+
+/// A re-encoded PNG plus the settings/proof report. Only
+/// ever constructed after the decode-back verify passes —
+/// a mismatch returns PF-4006 instead of the bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodedPng {
+    /// The encoded PNG bytes (signature..IEND).
+    pub bytes: Vec<u8>,
+    /// Settings used + lossless proof, for the report.
+    pub report: PngEncodeReport,
+}
+
+/// Why the PNG path refused or failed. Fail-closed: an
+/// unsupported colour type is never silently converted, and
+/// a round-trip mismatch is PF-4006 (a pipeline bug), never
+/// a degraded file handed to the user.
+#[derive(Debug, thiserror::Error)]
+pub enum PngEncodeError {
+    /// The encode policy rejected the settings.
+    #[error(transparent)]
+    Policy(#[from] EncodePolicyError),
+    /// The image colour type cannot be PNG-encoded without
+    /// losing data (float channels have no PNG form).
+    #[error("PNG encode does not accept {color:?} without lossy conversion")]
+    UnsupportedColorType {
+        /// The refused colour type.
+        color: ColorType,
+    },
+    /// Zero dimensions: nothing to encode or verify.
+    #[error("invalid PNG dimensions {width}x{height}")]
+    InvalidDimensions {
+        /// Image width.
+        width: u32,
+        /// Image height.
+        height: u32,
+    },
+    /// Image and mask dimensions differ.
+    #[error("shape mismatch: image {iw}x{ih}, mask {mw}x{mh}")]
+    MaskShapeMismatch {
+        /// Image width.
+        iw: u32,
+        /// Image height.
+        ih: u32,
+        /// Mask width.
+        mw: u32,
+        /// Mask height.
+        mh: u32,
+    },
+    /// The decoded output does not reproduce the reference:
+    /// undecodable bytes, wrong dimensions/colour type, or
+    /// an unmasked-region hash mismatch. PF-4006, 500 — a
+    /// pipeline bug, never user-visible degradation.
+    #[error("PNG roundtrip mismatch (PF-4006): {detail}")]
+    RoundtripMismatch {
+        /// What disagreed (hashes/dims/colour, no pixels).
+        detail: String,
+    },
+    /// The underlying encoder failed.
+    #[error("PNG encode failed: {0}")]
+    Image(#[from] image::ImageError),
+}
+
+impl PngEncodeError {
+    /// The PF error code this failure maps to at the API
+    /// layer, or `None` when the caller maps it itself:
+    /// only the round-trip mismatch has a PF code
+    /// (PF-4006) — the same shape as `DecodeError::pf_code`.
+    pub fn pf_code(&self) -> Option<&'static str> {
+        match self {
+            Self::RoundtripMismatch { .. } => Some("PF-4006"),
+            _ => None,
+        }
+    }
+}
+
+/// Bit depth of a PNG-carryable colour type, or `None` for
+/// the float types PNG cannot represent.
+fn png_bit_depth(color: ColorType) -> Option<u8> {
+    match color {
+        ColorType::L8 | ColorType::La8 | ColorType::Rgb8 | ColorType::Rgba8 => Some(8),
+        ColorType::L16 | ColorType::La16 | ColorType::Rgb16 | ColorType::Rgba16 => Some(16),
+        _ => None,
+    }
+}
+
+/// Stable colour-type tag for the unmasked-region hash
+/// header. Explicit numbers, never a Debug spelling, so
+/// the hash cannot drift with a crate rename.
+fn png_color_tag(color: ColorType) -> u8 {
+    match color {
+        ColorType::L8 => 0,
+        ColorType::La8 => 1,
+        ColorType::Rgb8 => 2,
+        ColorType::Rgba8 => 3,
+        ColorType::L16 => 4,
+        ColorType::La16 => 5,
+        ColorType::Rgb16 => 6,
+        ColorType::Rgba16 => 7,
+        _ => 255,
+    }
+}
+
+/// Validate shape + colour type before any encode/hash
+/// work; returns the bit depth on success.
+fn check_png_image(image: &DynamicImage, mask: &GrayImage) -> Result<u8, PngEncodeError> {
+    let (width, height) = (image.width(), image.height());
+    if width == 0 || height == 0 {
+        return Err(PngEncodeError::InvalidDimensions { width, height });
+    }
+    if mask.dimensions() != (width, height) {
+        return Err(PngEncodeError::MaskShapeMismatch {
+            iw: width,
+            ih: height,
+            mw: mask.width(),
+            mh: mask.height(),
+        });
+    }
+    png_bit_depth(image.color()).ok_or(PngEncodeError::UnsupportedColorType {
+        color: image.color(),
+    })
+}
+
+/// One sample's canonical hash bytes.
+trait SampleBytes {
+    fn hash_into(&self, hasher: &mut Sha256);
+}
+
+impl SampleBytes for u8 {
+    fn hash_into(&self, hasher: &mut Sha256) {
+        hasher.update([*self]);
+    }
+}
+
+impl SampleBytes for u16 {
+    fn hash_into(&self, hasher: &mut Sha256) {
+        // Big-endian: PNG's own 16-bit sample order.
+        hasher.update(self.to_be_bytes());
+    }
+}
+
+/// Hash one buffer's unmasked pixels into `hasher`;
+/// returns (unmasked, masked) pixel counts.
+fn hash_unmasked_buffer<P, S>(
+    buffer: &ImageBuffer<P, Vec<S>>,
+    mask: &GrayImage,
+    hasher: &mut Sha256,
+) -> (u64, u64)
+where
+    P: Pixel<Subpixel = S>,
+    S: SampleBytes,
+{
+    let (mut unmasked, mut masked) = (0u64, 0u64);
+    for (pixel, mask_pixel) in buffer.pixels().zip(mask.pixels()) {
+        if mask_pixel[0] >= PNG_MASK_THRESHOLD {
+            masked += 1;
+        } else {
+            unmasked += 1;
+            for sample in pixel.channels() {
+                sample.hash_into(hasher);
+            }
+        }
+    }
+    (unmasked, masked)
+}
+
+/// Hash the unmasked region of `image` under `mask`.
+///
+/// This is the PF-4006 yardstick: the reference image and
+/// the decoded output must produce the same
+/// [`UnmaskedRegionHash::sha256`]. Deterministic (FR-D-06):
+/// same pixels + same mask, same hash, no I/O, no state.
+pub fn hash_unmasked_region(
+    image: &DynamicImage,
+    mask: &GrayImage,
+) -> Result<UnmaskedRegionHash, PngEncodeError> {
+    let bit_depth = check_png_image(image, mask)?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"detag-png-unmasked-v1\0");
+    hasher.update(image.width().to_be_bytes());
+    hasher.update(image.height().to_be_bytes());
+    hasher.update([png_color_tag(image.color()), bit_depth]);
+    let (unmasked_pixels, masked_pixels) = match image {
+        DynamicImage::ImageLuma8(buf) => hash_unmasked_buffer(buf, mask, &mut hasher),
+        DynamicImage::ImageLumaA8(buf) => hash_unmasked_buffer(buf, mask, &mut hasher),
+        DynamicImage::ImageRgb8(buf) => hash_unmasked_buffer(buf, mask, &mut hasher),
+        DynamicImage::ImageRgba8(buf) => hash_unmasked_buffer(buf, mask, &mut hasher),
+        DynamicImage::ImageLuma16(buf) => hash_unmasked_buffer(buf, mask, &mut hasher),
+        DynamicImage::ImageLumaA16(buf) => hash_unmasked_buffer(buf, mask, &mut hasher),
+        DynamicImage::ImageRgb16(buf) => hash_unmasked_buffer(buf, mask, &mut hasher),
+        DynamicImage::ImageRgba16(buf) => hash_unmasked_buffer(buf, mask, &mut hasher),
+        other => {
+            return Err(PngEncodeError::UnsupportedColorType {
+                color: other.color(),
+            });
+        }
+    };
+    let digest = hasher.finalize();
+    let mut sha256 = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        // Writing to a String cannot fail.
+        let _ = write!(sha256, "{byte:02x}");
+    }
+    Ok(UnmaskedRegionHash {
+        sha256,
+        unmasked_pixels,
+        masked_pixels,
+    })
+}
+
+/// Verify encoded PNG `bytes` against the `reference`
+/// image: the bytes must decode as PNG (format forced,
+/// P2-002), with identical dimensions and colour type,
+/// and the unmasked region must hash identically —
+/// untouched pixels bit-exact. Masked pixels may differ
+/// (that is the fill's whole point); everything else is
+/// PF-4006. This is the check P2-069's corrupted-output
+/// guard will run before delivery.
+pub fn verify_png_lossless(
+    reference: &DynamicImage,
+    bytes: &[u8],
+    mask: &GrayImage,
+) -> Result<PngEncodeReport, PngEncodeError> {
+    let bit_depth = check_png_image(reference, mask)?;
+    let expected = hash_unmasked_region(reference, mask)?;
+    let decoded = crate::intake::decode_image(bytes, MediaKind::Png).map_err(|e| {
+        PngEncodeError::RoundtripMismatch {
+            detail: format!("output does not decode as PNG: {e}"),
+        }
+    })?;
+    let output = &decoded.image;
+    if (output.width(), output.height()) != (reference.width(), reference.height()) {
+        return Err(PngEncodeError::RoundtripMismatch {
+            detail: format!(
+                "dimensions {}x{} != reference {}x{}",
+                output.width(),
+                output.height(),
+                reference.width(),
+                reference.height()
+            ),
+        });
+    }
+    if output.color() != reference.color() {
+        return Err(PngEncodeError::RoundtripMismatch {
+            detail: format!(
+                "colour type {:?} != reference {:?}",
+                output.color(),
+                reference.color()
+            ),
+        });
+    }
+    let actual = hash_unmasked_region(output, mask)?;
+    if actual.sha256 != expected.sha256 {
+        return Err(PngEncodeError::RoundtripMismatch {
+            detail: format!(
+                "unmasked region hash {} != reference {} ({} untouched px)",
+                actual.sha256, expected.sha256, expected.unmasked_pixels
+            ),
+        });
+    }
+    let settings = EncodeSettings::PngLossless { bit_depth };
+    settings.validate()?;
+    Ok(PngEncodeReport {
+        settings,
+        width: reference.width(),
+        height: reference.height(),
+        bit_depth,
+        color: reference.color(),
+        unmasked_pixels: expected.unmasked_pixels,
+        masked_pixels: expected.masked_pixels,
+        unmasked_sha256: expected.sha256,
+        output_bytes: bytes.len(),
+    })
+}
+
+/// Encode `image` as lossless PNG at its own bit depth
+/// (FR-Q-03), then prove it: the bytes are decoded back
+/// and verified against `image` under `mask`
+/// ([`verify_png_lossless`]), and additionally against an
+/// empty mask, so the WHOLE frame — masked pixels
+/// included — is bit-exact through the encoder, not only
+/// the untouched region. Any mismatch is PF-4006 and the
+/// bytes are never returned.
+///
+/// Compression is `Best` with adaptive filtering: PNG is
+/// lossless at every level, so the choice trades encode
+/// time for size only (the size-ratio bench is P2-067).
+/// ICC/EXIF/DPI embedding is P2-063..P2-065, not this path.
+pub fn encode_png(image: &DynamicImage, mask: &GrayImage) -> Result<EncodedPng, PngEncodeError> {
+    check_png_image(image, mask)?;
+    let mut out = Cursor::new(Vec::new());
+    image.write_with_encoder(PngEncoder::new_with_quality(
+        &mut out,
+        CompressionType::Best,
+        PngFilterType::Adaptive,
+    ))?;
+    let bytes = out.into_inner();
+    let report = verify_png_lossless(image, &bytes, mask)?;
+    // Whole-frame proof: an all-unmasked mask hashes every
+    // pixel, so this catches encoder corruption inside the
+    // fill region too, before the bytes can leave.
+    let empty_mask = GrayImage::new(image.width(), image.height());
+    verify_png_lossless(image, &bytes, &empty_mask)?;
+    Ok(EncodedPng { bytes, report })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1244,5 +1632,301 @@ mod tests {
             estimate_jpeg_source_quality(&[0xFF, 0xD8, 0xFF, 0xD9]),
             Err(JpegEncodeError::MissingQuantizationTables)
         ));
+    }
+    // ---- P2-061 PNG lossless verify ----
+
+    fn mask_rect(width: u32, height: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> GrayImage {
+        GrayImage::from_fn(width, height, |x, y| {
+            if (x0..x1).contains(&x) && (y0..y1).contains(&y) {
+                image::Luma([255])
+            } else {
+                image::Luma([0])
+            }
+        })
+    }
+
+    #[test]
+    fn png_roundtrip_unmasked_bit_exact_rgb8() {
+        // The AC: untouched pixels bit-exact after roundtrip,
+        // proven by the unmasked-region hash.
+        let image = gradient_rgb_image();
+        let mask = mask_rect(48, 32, 10, 8, 30, 24);
+        let encoded = encode_png(&image, &mask).expect("png encodes + verifies");
+        assert_eq!(encoded.report.width, 48);
+        assert_eq!(encoded.report.height, 32);
+        assert_eq!(encoded.report.bit_depth, 8);
+        assert_eq!(encoded.report.color, ColorType::Rgb8);
+        assert_eq!(
+            encoded.report.settings,
+            EncodeSettings::PngLossless { bit_depth: 8 }
+        );
+        assert_eq!(encoded.report.masked_pixels, 20 * 16);
+        assert_eq!(encoded.report.unmasked_pixels, 48 * 32 - 20 * 16);
+        assert_eq!(encoded.report.output_bytes, encoded.bytes.len());
+        assert_eq!(
+            encoded.report.unmasked_sha256,
+            hash_unmasked_region(&image, &mask).unwrap().sha256
+        );
+        assert!(encoded.report.summary().starts_with("png lossless 8-bit"));
+        // PNG signature + the standalone verify agrees.
+        assert_eq!(&encoded.bytes[..8], b"\x89PNG\r\n\x1a\n");
+        let verified = verify_png_lossless(&image, &encoded.bytes, &mask).expect("verify passes");
+        assert_eq!(verified, encoded.report);
+        // Whole frame bit-exact, masked pixels included.
+        let decoded =
+            crate::intake::decode_image(&encoded.bytes, MediaKind::Png).expect("output decodes");
+        assert_eq!(decoded.image.as_rgb8(), image.as_rgb8());
+    }
+
+    #[test]
+    fn png_colour_matrix_roundtrip() {
+        // Every PNG-carryable colour type keeps its channels
+        // and bit depth: alpha is never dropped, 16-bit is
+        // never downsampled (FR-D-07).
+        let variants: Vec<DynamicImage> = vec![
+            DynamicImage::ImageLuma8(image::ImageBuffer::from_fn(16, 12, |x, y| {
+                image::Luma([((x * 13 + y * 7) % 256) as u8])
+            })),
+            DynamicImage::ImageLumaA8(image::ImageBuffer::from_fn(16, 12, |x, y| {
+                image::LumaA([((x * 13 + y * 7) % 256) as u8, (x * 16) as u8])
+            })),
+            DynamicImage::ImageRgb8(image::ImageBuffer::from_fn(16, 12, |x, y| {
+                image::Rgb([(x * 16) as u8, (y * 21) as u8, ((x + y) * 9) as u8])
+            })),
+            DynamicImage::ImageRgba8(image::ImageBuffer::from_fn(16, 12, |x, y| {
+                // Alpha 0 with non-zero RGB must survive too.
+                image::Rgba([
+                    (x * 16) as u8,
+                    (y * 21) as u8,
+                    99,
+                    ((x + y) % 2 * 255) as u8,
+                ])
+            })),
+            DynamicImage::ImageLuma16(image::ImageBuffer::from_fn(16, 12, |x, y| {
+                image::Luma([(x * 4096 + y * 257) as u16])
+            })),
+            DynamicImage::ImageLumaA16(image::ImageBuffer::from_fn(16, 12, |x, y| {
+                image::LumaA([(x * 4096 + y) as u16, (65535 - x * 1000) as u16])
+            })),
+            DynamicImage::ImageRgb16(image::ImageBuffer::from_fn(16, 12, |x, y| {
+                image::Rgb([
+                    (x * 4096 + y) as u16,
+                    (y * 5000 + x) as u16,
+                    (65535 - x * 2000 - y) as u16,
+                ])
+            })),
+            DynamicImage::ImageRgba16(image::ImageBuffer::from_fn(16, 12, |x, y| {
+                image::Rgba([
+                    (x * 4096 + y) as u16,
+                    (y * 5000 + x) as u16,
+                    4242,
+                    (x * 3000) as u16,
+                ])
+            })),
+        ];
+        let mask = mask_rect(16, 12, 4, 3, 12, 9);
+        let empty = GrayImage::new(16, 12);
+        for image in &variants {
+            let encoded = encode_png(image, &mask).expect("variant encodes");
+            let expected_depth = if matches!(
+                image.color(),
+                ColorType::L16 | ColorType::La16 | ColorType::Rgb16 | ColorType::Rgba16
+            ) {
+                16
+            } else {
+                8
+            };
+            assert_eq!(
+                encoded.report.bit_depth,
+                expected_depth,
+                "{:?}",
+                image.color()
+            );
+            assert_eq!(encoded.report.color, image.color());
+            let decoded = crate::intake::decode_image(&encoded.bytes, MediaKind::Png)
+                .expect("variant decodes");
+            assert_eq!(decoded.image.color(), image.color());
+            // Full-frame hash equality: every sample exact,
+            // including 16-bit low bytes and alpha.
+            assert_eq!(
+                hash_unmasked_region(&decoded.image, &empty).unwrap().sha256,
+                hash_unmasked_region(image, &empty).unwrap().sha256,
+                "full-frame bit-exact for {:?}",
+                image.color()
+            );
+        }
+    }
+
+    #[test]
+    fn png_bit_exact_on_committed_fixtures() {
+        // The AC on real fixtures: 512-tier clean + badge
+        // PNGs, centre masked as if filled.
+        for name in ["img-512-png-clean.png", "img-512-png-badge.png"] {
+            let bytes = std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../fixtures/images")
+                    .join(name),
+            )
+            .expect("fixture readable");
+            let decoded =
+                crate::intake::decode_image(&bytes, MediaKind::Png).expect("fixture decodes");
+            let mask = mask_rect(512, 512, 200, 200, 312, 312);
+            let encoded = encode_png(&decoded.image, &mask).expect("fixture re-encodes");
+            assert_eq!((encoded.report.width, encoded.report.height), (512, 512));
+            assert_eq!(encoded.report.masked_pixels, 112 * 112);
+            assert_eq!(encoded.report.unmasked_pixels, 512 * 512 - 112 * 112);
+            assert_eq!(
+                encoded.report.unmasked_sha256,
+                hash_unmasked_region(&decoded.image, &mask).unwrap().sha256,
+                "{name} unmasked hash"
+            );
+        }
+    }
+
+    #[test]
+    fn masked_pixels_may_differ_unmasked_may_not() {
+        let image = gradient_rgb_image();
+        let mask = mask_rect(48, 32, 10, 8, 30, 24);
+        // Fill changes masked pixels only: verify passes.
+        let mut filled = gradient_rgb_image();
+        if let DynamicImage::ImageRgb8(rgb) = &mut filled {
+            for y in 8..24 {
+                for x in 10..30 {
+                    rgb.put_pixel(x, y, image::Rgb([1, 2, 3]));
+                }
+            }
+        }
+        let encoded = encode_png(&filled, &mask).expect("filled encodes");
+        verify_png_lossless(&image, &encoded.bytes, &mask)
+            .expect("masked-only change is the fill's job");
+        // One untouched pixel changed: PF-4006, never silent.
+        let mut tampered = gradient_rgb_image();
+        if let DynamicImage::ImageRgb8(rgb) = &mut tampered {
+            let p = *rgb.get_pixel(0, 0);
+            rgb.put_pixel(0, 0, image::Rgb([p[0] ^ 1, p[1], p[2]]));
+        }
+        let encoded = encode_png(&tampered, &mask).expect("tampered encodes vs itself");
+        let err = verify_png_lossless(&image, &encoded.bytes, &mask)
+            .expect_err("unmasked change must fail");
+        assert!(matches!(err, PngEncodeError::RoundtripMismatch { .. }));
+        assert_eq!(err.pf_code(), Some("PF-4006"));
+    }
+
+    #[test]
+    fn corrupt_output_is_pf4006() {
+        let image = gradient_rgb_image();
+        let mask = mask_rect(48, 32, 10, 8, 30, 24);
+        let encoded = encode_png(&image, &mask).expect("encodes");
+        // Truncated bytes, foreign format, wrong dims and
+        // wrong colour type are all the same pipeline bug.
+        let truncated = &encoded.bytes[..encoded.bytes.len() / 2];
+        for bad in [truncated, &jpeg_at_quality(90)[..]] {
+            let err = verify_png_lossless(&image, bad, &mask).expect_err("corrupt fails");
+            assert_eq!(err.pf_code(), Some("PF-4006"));
+        }
+        let small =
+            DynamicImage::ImageRgb8(image::ImageBuffer::from_pixel(8, 8, image::Rgb([9, 9, 9])));
+        let small_encoded = encode_png(&small, &GrayImage::new(8, 8)).expect("small encodes");
+        let err =
+            verify_png_lossless(&image, &small_encoded.bytes, &mask).expect_err("wrong dims fail");
+        assert_eq!(err.pf_code(), Some("PF-4006"));
+        let rgba = DynamicImage::ImageRgba8(image::ImageBuffer::from_pixel(
+            48,
+            32,
+            image::Rgba([9, 9, 9, 255]),
+        ));
+        let rgba_encoded = encode_png(&rgba, &mask).expect("rgba encodes");
+        let err = verify_png_lossless(&image, &rgba_encoded.bytes, &mask)
+            .expect_err("wrong colour type fails");
+        assert_eq!(err.pf_code(), Some("PF-4006"));
+    }
+
+    #[test]
+    fn png_path_fails_closed() {
+        let image = gradient_rgb_image();
+        // Mask shape mismatch.
+        assert!(matches!(
+            encode_png(&image, &GrayImage::new(10, 10)),
+            Err(PngEncodeError::MaskShapeMismatch { .. })
+        ));
+        // Float channels have no PNG form: never converted.
+        let float = DynamicImage::ImageRgb32F(image::ImageBuffer::from_pixel(
+            4,
+            4,
+            image::Rgb([0.5, 0.25, 0.125]),
+        ));
+        assert!(matches!(
+            encode_png(&float, &GrayImage::new(4, 4)),
+            Err(PngEncodeError::UnsupportedColorType { .. })
+        ));
+        // Zero dimensions.
+        let empty = DynamicImage::ImageRgb8(image::ImageBuffer::new(0, 4));
+        assert!(matches!(
+            encode_png(&empty, &GrayImage::new(0, 4)),
+            Err(PngEncodeError::InvalidDimensions { .. })
+        ));
+        // None of the refusals carry the PF-4006 code: they
+        // are caught before encode, not round-trip bugs.
+        let err = encode_png(&float, &GrayImage::new(4, 4)).unwrap_err();
+        assert_eq!(err.pf_code(), None);
+    }
+
+    #[test]
+    fn png_mask_threshold_boundary() {
+        // 127 = untouched (hashed), 128 = masked (skipped):
+        // the composite's threshold, pinned.
+        let image = DynamicImage::ImageRgb8(image::ImageBuffer::from_fn(2, 1, |x, _| {
+            image::Rgb([(x * 100) as u8, 7, 9])
+        }));
+        let mask = GrayImage::from_fn(2, 1, |x, _| image::Luma([if x == 0 { 127 } else { 128 }]));
+        let hash = hash_unmasked_region(&image, &mask).expect("hashes");
+        assert_eq!(hash.unmasked_pixels, 1);
+        assert_eq!(hash.masked_pixels, 1);
+        // Changing the masked pixel cannot move the hash;
+        // changing the unmasked one must.
+        let mut changed_masked = image.clone();
+        if let DynamicImage::ImageRgb8(rgb) = &mut changed_masked {
+            rgb.put_pixel(1, 0, image::Rgb([255, 255, 255]));
+        }
+        assert_eq!(
+            hash_unmasked_region(&changed_masked, &mask).unwrap().sha256,
+            hash.sha256
+        );
+        let mut changed_unmasked = image.clone();
+        if let DynamicImage::ImageRgb8(rgb) = &mut changed_unmasked {
+            rgb.put_pixel(0, 0, image::Rgb([1, 7, 9]));
+        }
+        assert_ne!(
+            hash_unmasked_region(&changed_unmasked, &mask)
+                .unwrap()
+                .sha256,
+            hash.sha256
+        );
+    }
+
+    #[test]
+    fn encode_png_deterministic_and_full_mask() {
+        let image = gradient_rgb_image();
+        let mask = mask_rect(48, 32, 10, 8, 30, 24);
+        let a = encode_png(&image, &mask).expect("first encode");
+        let b = encode_png(&image, &mask).expect("second encode");
+        assert_eq!(a.bytes, b.bytes);
+        assert_eq!(a.report, b.report);
+        // Full mask: nothing untouched, hash is header-only,
+        // verify passes whatever the fill did.
+        let full = GrayImage::from_pixel(48, 32, image::Luma([255]));
+        let hash = hash_unmasked_region(&image, &full).expect("full-mask hash");
+        assert_eq!(hash.unmasked_pixels, 0);
+        assert_eq!(hash.masked_pixels, 48 * 32);
+        let other = DynamicImage::ImageRgb8(image::ImageBuffer::from_pixel(
+            48,
+            32,
+            image::Rgb([3, 1, 4]),
+        ));
+        let encoded = encode_png(&other, &full).expect("other encodes");
+        let report =
+            verify_png_lossless(&image, &encoded.bytes, &full).expect("full mask verifies");
+        assert_eq!(report.unmasked_pixels, 0);
+        assert_eq!(report.unmasked_sha256, hash.sha256);
     }
 }
