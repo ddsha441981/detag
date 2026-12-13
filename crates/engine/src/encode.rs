@@ -36,8 +36,18 @@
 //! hand-built policy the same way (defense in depth — the fields
 //! are public for the report, so the check must not rely on the
 //! constructors alone).
+//!
+//! P2-060 (ADR-0122) adds the JPEG encoder path below the policy:
+//! estimate the source quality from its DQT quantization tables
+//! (nearest IJG/libjpeg-scaled standard table by log-ratio
+//! distance), choose the target on the quality ladder
+//! (`max(95, estimated)`), re-encode 4:4:4, and return the
+//! settings in a report struct for the quality report. ICC,
+//! EXIF and DPI preservation are P2-063..P2-065, not this path.
 
 use detag_core::media::MediaKind;
+use image::{codecs::jpeg::JpegEncoder, ColorType, DynamicImage};
+use std::io::Cursor;
 
 /// JPEG re-encode quality floor (FR-Q-03). The P2-060 ladder may
 /// pick above this from the estimated source quality, never below.
@@ -410,6 +420,362 @@ pub fn encode_policy(
     Ok(policy)
 }
 
+/// IJG Annex K luma quantization table, raster order. The
+/// estimator scales this (and the chroma table) by the libjpeg
+/// quality formula for every candidate quality and picks the
+/// nearest match to the source DQT tables.
+const STD_LUMA_QTABLE: [u16; 64] = [
+    16, 11, 10, 16, 24, 40, 51, 61, //
+    12, 12, 14, 19, 26, 58, 60, 55, //
+    14, 13, 16, 24, 40, 57, 69, 56, //
+    14, 17, 22, 29, 51, 87, 80, 62, //
+    18, 22, 37, 56, 68, 109, 103, 77, //
+    24, 35, 55, 64, 81, 104, 113, 92, //
+    49, 64, 78, 87, 103, 121, 120, 101, //
+    72, 92, 95, 98, 112, 100, 103, 99,
+];
+
+/// IJG Annex K chroma quantization table, raster order.
+const STD_CHROMA_QTABLE: [u16; 64] = [
+    17, 18, 24, 47, 99, 99, 99, 99, //
+    18, 21, 26, 66, 99, 99, 99, 99, //
+    24, 26, 56, 99, 99, 99, 99, 99, //
+    47, 66, 99, 99, 99, 99, 99, 99, //
+    99, 99, 99, 99, 99, 99, 99, 99, //
+    99, 99, 99, 99, 99, 99, 99, 99, //
+    99, 99, 99, 99, 99, 99, 99, 99, //
+    99, 99, 99, 99, 99, 99, 99, 99,
+];
+
+/// DQT payload order (zigzag) -> raster index. JPEG stores
+/// quantization values in zigzag scan order; the standard
+/// tables above are raster order, so parsed values are mapped
+/// through this permutation before comparison.
+const UNZIGZAG: [usize; 64] = [
+    0, 1, 8, 16, 9, 2, 3, 10, //
+    17, 24, 32, 25, 18, 11, 4, 5, //
+    12, 19, 26, 33, 40, 48, 41, 34, //
+    27, 20, 13, 6, 7, 14, 21, 28, //
+    35, 42, 49, 56, 57, 50, 43, 36, //
+    29, 22, 15, 23, 30, 37, 44, 51, //
+    58, 59, 52, 45, 38, 31, 39, 46, //
+    53, 60, 61, 54, 47, 55, 62, 63,
+];
+
+/// Estimated JPEG source quality from q-table distance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct JpegSourceQuality {
+    /// Nearest IJG/libjpeg quality, 1..=100.
+    pub estimated_quality: u8,
+    /// Mean squared log-ratio distance to that quality's
+    /// standard tables. Zero means the source tables are
+    /// exactly the standard tables at `estimated_quality`;
+    /// custom-table encoders (mozjpeg and friends) land near
+    /// their nominal quality with a small non-zero distance.
+    pub distance: f64,
+}
+
+/// The encode settings stored for the quality report
+/// (quality policy §5: `output.jpeg_quality`,
+/// `encode.color_mode`, `encode.estimated_source_q`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JpegEncodeReport {
+    /// Estimated source quality, when the source DQT tables
+    /// could be read.
+    pub estimated_source_q: Option<u8>,
+    /// Target quality actually encoded at (the ladder result).
+    pub jpeg_quality: u8,
+    /// Chroma mode spelling for the report (`"444"`).
+    pub color_mode: &'static str,
+    /// The validated policy settings used.
+    pub settings: EncodeSettings,
+    /// Output width in pixels (identical to the input).
+    pub width: u32,
+    /// Output height in pixels (identical to the input).
+    pub height: u32,
+    /// Source byte length, for the size-ratio record.
+    pub source_bytes: usize,
+    /// Output byte length, for the size-ratio record.
+    pub output_bytes: usize,
+}
+
+impl JpegEncodeReport {
+    /// One-line settings summary for logs and the report.
+    pub fn summary(&self) -> String {
+        match self.estimated_source_q {
+            Some(q) => format!("{} (estimated_source_q {q})", self.settings.summary()),
+            None => format!("{} (estimated_source_q unknown)", self.settings.summary()),
+        }
+    }
+}
+
+/// A re-encoded JPEG plus the settings report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodedJpeg {
+    /// The encoded JPEG bytes (SOI..EOI).
+    pub bytes: Vec<u8>,
+    /// Settings used, for the quality report.
+    pub report: JpegEncodeReport,
+}
+
+/// Why the JPEG path refused or failed. Fail-closed: an
+/// unsupported colour type is never silently converted or
+/// downsampled to make the encode succeed.
+#[derive(Debug, thiserror::Error)]
+pub enum JpegEncodeError {
+    /// The encode policy rejected the settings.
+    #[error(transparent)]
+    Policy(#[from] EncodePolicyError),
+    /// Source bytes do not start with the JPEG SOI marker.
+    #[error("source is not a JPEG (missing SOI marker)")]
+    NotJpeg,
+    /// A marker segment runs past the end of the source.
+    #[error("truncated JPEG segment at offset {offset}")]
+    Truncated {
+        /// Byte offset where the segment started.
+        offset: usize,
+    },
+    /// A segment length field is impossible (< 2).
+    #[error("invalid JPEG segment length {length} for marker 0x{marker:02x}")]
+    InvalidSegmentLength {
+        /// The marker byte after 0xFF.
+        marker: u8,
+        /// The declared segment length.
+        length: usize,
+    },
+    /// No DQT segment before SOS/EOI: quality cannot be
+    /// estimated from tables that are not there.
+    #[error("JPEG has no quantization tables (DQT) before the scan")]
+    MissingQuantizationTables,
+    /// A DQT table header is malformed.
+    #[error("invalid JPEG quantization table id {id} precision {precision}")]
+    InvalidQuantizationTable {
+        /// Table identifier (only 0..=3 exist).
+        id: u8,
+        /// Precision nibble (0 = 8-bit, 1 = 16-bit).
+        precision: u8,
+    },
+    /// The image colour type cannot be JPEG-encoded without
+    /// losing alpha or bit depth.
+    #[error("JPEG encode does not accept {color:?} without lossy conversion")]
+    UnsupportedColorType {
+        /// The refused colour type.
+        color: ColorType,
+    },
+    /// Zero or > 65535 dimensions (JPEG frame header limit).
+    #[error("invalid JPEG dimensions {width}x{height}")]
+    InvalidDimensions {
+        /// Image width.
+        width: u32,
+        /// Image height.
+        height: u32,
+    },
+    /// The underlying encoder failed.
+    #[error("JPEG encode failed: {0}")]
+    Image(#[from] image::ImageError),
+}
+
+/// The JPEG quality ladder: never below the FR-Q-03 floor,
+/// never below the estimated source quality. A q92 source
+/// re-encodes at q95; a q98 source stays q98; unknown source
+/// quality uses the floor.
+pub fn jpeg_target_quality(estimated_source_q: Option<u8>) -> u8 {
+    estimated_source_q
+        .unwrap_or(JPEG_MIN_QUALITY)
+        .clamp(JPEG_MIN_QUALITY, MAX_QUALITY)
+}
+
+/// Estimate a JPEG's source quality from its DQT tables.
+///
+/// Parses marker segments up to SOS, collects the quantization
+/// tables (8-bit and 16-bit precision, several tables per DQT
+/// segment, last definition wins), then scores every candidate
+/// quality 1..=100 by mean squared log-ratio distance between
+/// the source tables (id 0 = luma, id 1 = chroma) and the
+/// IJG standard tables scaled by the libjpeg formula. The
+/// nearest candidate wins; exact standard tables score 0.
+pub fn estimate_jpeg_source_quality(source: &[u8]) -> Result<JpegSourceQuality, JpegEncodeError> {
+    let tables = parse_quantization_tables(source)?;
+    let mut best: Option<JpegSourceQuality> = None;
+    for quality in 1..=MAX_QUALITY {
+        let mut sum = 0.0f64;
+        let mut count = 0usize;
+        for (id, standard) in [(0usize, &STD_LUMA_QTABLE), (1, &STD_CHROMA_QTABLE)] {
+            if let Some(actual) = &tables[id] {
+                for (a, b) in actual.iter().zip(standard.iter()) {
+                    let candidate = scaled_qvalue(*b, quality);
+                    let ratio = f64::from(*a) / f64::from(candidate);
+                    sum += ratio.ln().powi(2);
+                    count += 1;
+                }
+            }
+        }
+        if count == 0 {
+            return Err(JpegEncodeError::MissingQuantizationTables);
+        }
+        let distance = sum / count as f64;
+        if best.is_none_or(|b| distance < b.distance) {
+            best = Some(JpegSourceQuality {
+                estimated_quality: quality,
+                distance,
+            });
+        }
+    }
+    // The loop always runs (1..=100) and count > 0 was checked.
+    Ok(best.expect("candidate loop always sets best"))
+}
+
+/// Re-encode `image` as JPEG, choosing the target quality
+/// from the source bytes' estimated quality (the ladder).
+///
+/// Only `Luma8` and `Rgb8` are accepted — the shapes a JPEG
+/// source decodes to. Alpha and 16-bit images fail closed
+/// instead of being silently converted. Output dimensions
+/// are identical to the input; chroma is 4:4:4 (every
+/// component sampling factor 1x1).
+pub fn encode_jpeg(image: &DynamicImage, source: &[u8]) -> Result<EncodedJpeg, JpegEncodeError> {
+    let estimated = estimate_jpeg_source_quality(source)?.estimated_quality;
+    encode_jpeg_with_estimated_quality(image, Some(estimated), source.len())
+}
+
+/// Re-encode `image` as JPEG at the ladder target for an
+/// already-estimated (or unknown) source quality.
+pub fn encode_jpeg_with_estimated_quality(
+    image: &DynamicImage,
+    estimated_source_q: Option<u8>,
+    source_bytes: usize,
+) -> Result<EncodedJpeg, JpegEncodeError> {
+    let (width, height) = (image.width(), image.height());
+    if width == 0 || height == 0 || width > u32::from(u16::MAX) || height > u32::from(u16::MAX) {
+        return Err(JpegEncodeError::InvalidDimensions { width, height });
+    }
+    let target = jpeg_target_quality(estimated_source_q);
+    let settings = EncodeSettings::jpeg(target)?;
+    let mut out = Cursor::new(Vec::new());
+    let mut encoder = JpegEncoder::new_with_quality(&mut out, target);
+    match image {
+        DynamicImage::ImageLuma8(gray) => encoder.encode_image(gray)?,
+        DynamicImage::ImageRgb8(rgb) => encoder.encode_image(rgb)?,
+        other => {
+            return Err(JpegEncodeError::UnsupportedColorType {
+                color: other.color(),
+            });
+        }
+    }
+    let bytes = out.into_inner();
+    Ok(EncodedJpeg {
+        report: JpegEncodeReport {
+            estimated_source_q,
+            jpeg_quality: target,
+            color_mode: ChromaSubsampling::FourFourFour.report_name(),
+            settings,
+            width,
+            height,
+            source_bytes,
+            output_bytes: bytes.len(),
+        },
+        bytes,
+    })
+}
+
+/// libjpeg quality scaling for one standard-table value.
+fn scaled_qvalue(base: u16, quality: u8) -> u16 {
+    let quality = u32::from(quality.clamp(1, 100));
+    let scale = if quality < 50 {
+        5000 / quality
+    } else {
+        200 - quality * 2
+    };
+    ((u32::from(base) * scale + 50) / 100).clamp(1, 255) as u16
+}
+
+/// Collect DQT tables (raster order) by table id, scanning
+/// marker segments until SOS or EOI.
+fn parse_quantization_tables(source: &[u8]) -> Result<[Option<[u16; 64]>; 4], JpegEncodeError> {
+    if source.len() < 2 || source[0] != 0xFF || source[1] != 0xD8 {
+        return Err(JpegEncodeError::NotJpeg);
+    }
+    let mut tables: [Option<[u16; 64]>; 4] = [None; 4];
+    let mut offset = 2usize;
+    loop {
+        // Markers are 0xFF-prefixed; encoders may pad with
+        // extra 0xFF fill bytes before the marker code.
+        if offset >= source.len() {
+            return Err(JpegEncodeError::Truncated { offset });
+        }
+        if source[offset] != 0xFF {
+            return Err(JpegEncodeError::Truncated { offset });
+        }
+        while offset < source.len() && source[offset] == 0xFF {
+            offset += 1;
+        }
+        if offset >= source.len() {
+            return Err(JpegEncodeError::Truncated { offset });
+        }
+        let marker = source[offset];
+        offset += 1;
+        match marker {
+            // EOI or SOS: header data ends here.
+            0xD9 | 0xDA => break,
+            // Standalone markers carry no segment: TEM, RST0-7.
+            0x01 | 0xD0..=0xD7 => continue,
+            0x00 => return Err(JpegEncodeError::Truncated { offset }),
+            _ => {}
+        }
+        if offset + 2 > source.len() {
+            return Err(JpegEncodeError::Truncated { offset });
+        }
+        let length = usize::from(u16::from_be_bytes([source[offset], source[offset + 1]]));
+        if length < 2 {
+            return Err(JpegEncodeError::InvalidSegmentLength { marker, length });
+        }
+        if offset + length > source.len() {
+            return Err(JpegEncodeError::Truncated { offset });
+        }
+        let payload = &source[offset + 2..offset + length];
+        if marker == 0xDB {
+            parse_dqt_payload(payload, &mut tables)?;
+        }
+        offset += length;
+    }
+    if tables[0].is_none() && tables[1].is_none() {
+        return Err(JpegEncodeError::MissingQuantizationTables);
+    }
+    Ok(tables)
+}
+
+/// Parse one DQT segment payload: one or more tables, each
+/// headed by a precision/id byte.
+fn parse_dqt_payload(
+    payload: &[u8],
+    tables: &mut [Option<[u16; 64]>; 4],
+) -> Result<(), JpegEncodeError> {
+    let mut rest = payload;
+    while !rest.is_empty() {
+        let header = rest[0];
+        let precision = header >> 4;
+        let id = header & 0x0F;
+        if id > 3 || precision > 1 {
+            return Err(JpegEncodeError::InvalidQuantizationTable { id, precision });
+        }
+        let value_bytes = if precision == 0 { 64 } else { 128 };
+        if rest.len() < 1 + value_bytes {
+            return Err(JpegEncodeError::Truncated { offset: 0 });
+        }
+        let mut table = [0u16; 64];
+        for (zigzag_index, &raster_index) in UNZIGZAG.iter().enumerate() {
+            table[raster_index] = if precision == 0 {
+                u16::from(rest[1 + zigzag_index])
+            } else {
+                u16::from_be_bytes([rest[1 + zigzag_index * 2], rest[2 + zigzag_index * 2]])
+            };
+        }
+        tables[usize::from(id)] = Some(table);
+        rest = &rest[1 + value_bytes..];
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,5 +1041,208 @@ mod tests {
                 .summary(),
             "video h264 crf16 preset slow yuv420p audio copy"
         );
+    }
+
+    // ---- P2-060 JPEG encoder path ----
+
+    fn gradient_rgb_image() -> DynamicImage {
+        DynamicImage::ImageRgb8(image::ImageBuffer::from_fn(48, 32, |x, y| {
+            image::Rgb([
+                ((x * 5 + y * 3) % 256) as u8,
+                ((x * 2 + y * 7) % 256) as u8,
+                ((x + y * 11) % 256) as u8,
+            ])
+        }))
+    }
+
+    fn jpeg_at_quality(quality: u8) -> Vec<u8> {
+        let image = gradient_rgb_image();
+        let DynamicImage::ImageRgb8(rgb) = &image else {
+            unreachable!("gradient is rgb8")
+        };
+        let mut out = Cursor::new(Vec::new());
+        JpegEncoder::new_with_quality(&mut out, quality)
+            .encode_image(rgb)
+            .expect("test jpeg encodes");
+        out.into_inner()
+    }
+
+    /// Component sampling bytes from the first SOF segment.
+    fn sof_sampling(bytes: &[u8]) -> Vec<u8> {
+        let mut offset = 2usize;
+        loop {
+            assert_eq!(bytes[offset], 0xFF, "marker prefix at {offset}");
+            let marker = bytes[offset + 1];
+            offset += 2;
+            if marker == 0xDA || marker == 0xD9 {
+                panic!("no SOF before scan/end");
+            }
+            let length = usize::from(u16::from_be_bytes([bytes[offset], bytes[offset + 1]]));
+            let payload = &bytes[offset + 2..offset + length];
+            if matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+                let components = usize::from(payload[5]);
+                return (0..components).map(|i| payload[6 + i * 3 + 1]).collect();
+            }
+            offset += length;
+        }
+    }
+
+    #[test]
+    fn estimated_source_q_exact_for_standard_tables() {
+        // The AC: q-table distance recovers the encoded quality
+        // exactly when the source used the standard tables.
+        for quality in [50u8, 75, 85, 90, 92, 95, 98, 100] {
+            let estimate =
+                estimate_jpeg_source_quality(&jpeg_at_quality(quality)).expect("estimate succeeds");
+            assert_eq!(estimate.estimated_quality, quality, "q{quality}");
+            assert_eq!(estimate.distance, 0.0, "exact tables at q{quality}");
+        }
+    }
+
+    #[test]
+    fn estimated_source_q_on_committed_fixtures() {
+        // Pillow/libjpeg fixtures: tier JPEGs are q90, the ICC
+        // fixture is q95 (intake.rs records both).
+        let tier = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/images/img-512-jpg-clean.jpg"),
+        )
+        .expect("tier fixture readable");
+        assert_eq!(
+            estimate_jpeg_source_quality(&tier)
+                .expect("tier estimate")
+                .estimated_quality,
+            90
+        );
+        let icc = include_bytes!("../tests/fixtures/icc/jpeg-srgb.jpg");
+        assert_eq!(
+            estimate_jpeg_source_quality(icc)
+                .expect("icc estimate")
+                .estimated_quality,
+            95
+        );
+    }
+
+    #[test]
+    fn jpeg_ladder_never_below_floor_or_source() {
+        assert_eq!(jpeg_target_quality(None), 95);
+        assert_eq!(jpeg_target_quality(Some(50)), 95);
+        assert_eq!(jpeg_target_quality(Some(92)), 95);
+        assert_eq!(jpeg_target_quality(Some(95)), 95);
+        assert_eq!(jpeg_target_quality(Some(98)), 98);
+        assert_eq!(jpeg_target_quality(Some(100)), 100);
+    }
+
+    #[test]
+    fn encode_jpeg_reports_settings_and_keeps_444() {
+        let source = jpeg_at_quality(90);
+        let encoded = encode_jpeg(&gradient_rgb_image(), &source).expect("encode succeeds");
+        assert_eq!(encoded.report.estimated_source_q, Some(90));
+        assert_eq!(encoded.report.jpeg_quality, 95);
+        assert_eq!(encoded.report.color_mode, "444");
+        assert_eq!(encoded.report.width, 48);
+        assert_eq!(encoded.report.height, 32);
+        assert_eq!(encoded.report.source_bytes, source.len());
+        assert_eq!(encoded.report.output_bytes, encoded.bytes.len());
+        assert_eq!(
+            encoded.report.summary(),
+            "jpeg q95 444 (estimated_source_q 90)"
+        );
+        // 4:4:4 on the wire: every component samples 1x1.
+        assert_eq!(sof_sampling(&encoded.bytes), vec![0x11, 0x11, 0x11]);
+        let decoded =
+            crate::intake::decode_image(&encoded.bytes, MediaKind::Jpeg).expect("output decodes");
+        assert_eq!((decoded.width(), decoded.height()), (48, 32));
+        // The output's own tables estimate back to the target.
+        assert_eq!(
+            estimate_jpeg_source_quality(&encoded.bytes)
+                .expect("output estimate")
+                .estimated_quality,
+            95
+        );
+    }
+
+    #[test]
+    fn encode_jpeg_high_quality_source_stays_high() {
+        let source = jpeg_at_quality(98);
+        let encoded = encode_jpeg(&gradient_rgb_image(), &source).expect("encode succeeds");
+        assert_eq!(encoded.report.estimated_source_q, Some(98));
+        assert_eq!(encoded.report.jpeg_quality, 98);
+    }
+
+    #[test]
+    fn encode_jpeg_grayscale_stays_single_component() {
+        let gray = DynamicImage::ImageLuma8(image::ImageBuffer::from_fn(24, 16, |x, y| {
+            image::Luma([((x * 9 + y * 4) % 256) as u8])
+        }));
+        let encoded = encode_jpeg(&gray, &jpeg_at_quality(85)).expect("gray encodes");
+        assert_eq!(sof_sampling(&encoded.bytes), vec![0x11]);
+        assert_eq!(encoded.report.jpeg_quality, 95);
+    }
+
+    #[test]
+    fn encode_jpeg_is_deterministic() {
+        let source = jpeg_at_quality(92);
+        let a = encode_jpeg(&gradient_rgb_image(), &source).expect("first encode");
+        let b = encode_jpeg(&gradient_rgb_image(), &source).expect("second encode");
+        assert_eq!(a.bytes, b.bytes);
+        assert_eq!(a.report, b.report);
+    }
+
+    #[test]
+    fn estimate_handles_16_bit_and_multi_table_dqt() {
+        // Synthetic header: one DQT segment carrying both
+        // tables at 16-bit precision, scaled for q90.
+        let mut payload = Vec::new();
+        for (id, standard) in [(0u8, &STD_LUMA_QTABLE), (1, &STD_CHROMA_QTABLE)] {
+            payload.push(0x10 | id);
+            for &raster in &UNZIGZAG {
+                payload.extend_from_slice(&scaled_qvalue(standard[raster], 90).to_be_bytes());
+            }
+        }
+        let mut bytes = vec![0xFF, 0xD8, 0xFF, 0xDB];
+        bytes.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+        bytes.extend_from_slice(&payload);
+        bytes.extend_from_slice(&[0xFF, 0xD9]);
+        let estimate = estimate_jpeg_source_quality(&bytes).expect("16-bit DQT parses");
+        assert_eq!(estimate.estimated_quality, 90);
+        assert_eq!(estimate.distance, 0.0);
+    }
+
+    #[test]
+    fn jpeg_path_fails_closed() {
+        let source = jpeg_at_quality(90);
+        // Alpha and 16-bit would need lossy conversion.
+        let rgba = DynamicImage::ImageRgba8(image::ImageBuffer::from_pixel(
+            4,
+            4,
+            image::Rgba([10, 20, 30, 255]),
+        ));
+        assert!(matches!(
+            encode_jpeg(&rgba, &source),
+            Err(JpegEncodeError::UnsupportedColorType { .. })
+        ));
+        let rgb16 = DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(
+            4,
+            4,
+            image::Rgb([1000, 2000, 3000]),
+        ));
+        assert!(matches!(
+            encode_jpeg(&rgb16, &source),
+            Err(JpegEncodeError::UnsupportedColorType { .. })
+        ));
+        // Not a JPEG, truncated JPEG, and JPEG without DQT.
+        assert!(matches!(
+            estimate_jpeg_source_quality(b"not a jpeg"),
+            Err(JpegEncodeError::NotJpeg)
+        ));
+        assert!(matches!(
+            estimate_jpeg_source_quality(&source[..10]),
+            Err(JpegEncodeError::Truncated { .. })
+        ));
+        assert!(matches!(
+            estimate_jpeg_source_quality(&[0xFF, 0xD8, 0xFF, 0xD9]),
+            Err(JpegEncodeError::MissingQuantizationTables)
+        ));
     }
 }

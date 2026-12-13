@@ -414,11 +414,11 @@
   - **AC:**
     - [x] policy table test green
 
-- [ ] **P2-060** — JPEG encoder path
+- [x] **P2-060** — JPEG encoder path
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-059 · **Prio:** P1
   - **Spec:** Re-encode with quality ladder + 4:4:4; estimate source quality (q-table distance) to choose target; settings stored in report.
   - **AC:**
-    - [ ] estimated-source-q logic tested
+    - [x] estimated-source-q logic tested
 
 - [ ] **P2-061** — PNG lossless verify
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-060 · **Prio:** P1
