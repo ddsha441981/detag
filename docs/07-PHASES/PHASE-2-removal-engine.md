@@ -420,11 +420,11 @@
   - **AC:**
     - [x] estimated-source-q logic tested
 
-- [ ] **P2-061** — PNG lossless verify
+- [x] **P2-061** — PNG lossless verify
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-060 · **Prio:** P1
   - **Spec:** Untouched pixels bit-exact after roundtrip (hash unmasked region); failure = pipeline bug PF-4006, never user-visible degradation.
   - **AC:**
-    - [ ] bit-exact verified on fixtures
+    - [x] bit-exact verified on fixtures
 
 - [ ] **P2-062** — WebP/AVIF policies
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-061 · **Prio:** P1
