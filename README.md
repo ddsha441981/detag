@@ -15,12 +15,12 @@ quality gates, observability. Provenance marks (C2PA) are preserved by
 default; stripping them is a gated feature, and invisible-watermark
 (SynthID-class) removal is research-only — see the compliance doc.
 
-## Status (2026-12-08)
+## Status (2026-12-13)
 
-**v0.5.0** released 2026-12-08 (tag `v0.5.0`) — epic E2.4 (Detection:
-text models) is 12/12 tickets done, COMPLETE, Phase 2 at 44/102,
-260/672 overall (Phase 0: 105/108, Phase 1: 111/111). 1,818 tests green
-(`just verify`), CI pending on the merge push (driver pushes main);
+**v0.6.0** released 2026-12-13 (tag `v0.6.0`) — epic E2.5
+(Inpainting) is 14/14 tickets done, COMPLETE, Phase 2 at 58/102,
+274/672 overall (Phase 0: 105/108, Phase 1: 111/111). 1,936 tests green
+(`just verify`), CI pending on the merge push (driver pushes main + tag);
 Commits #110 stays red (historical docs commit, not rewritten).
 
 Live now: JWT auth + email verify, API keys (create/rotate/revoke,
@@ -31,10 +31,11 @@ admin usage view + CSV export, reconciliation, abuse spike detection,
 support tooling (user view/lookup, quota grants, refund guidance,
 ticket notes), email preferences + 21-template matrix.
 
-Not built yet: the removal itself (Phase 2, E2.5 Inpainting next —
-current ticket P2-045 LaMa ONNX runner) — job creation
-is a 501 stub, so no watermark can be removed yet. No console (Phase 4),
-no video pipeline (Phase 3), nothing deployed.
+Not built yet: output encode + metadata (Phase 2, E2.6 next —
+current ticket P2-059 Encode policy engine) and the wiring of the
+engine into jobs — job creation is a 501 stub, so no watermark can be
+removed through the API yet. No console (Phase 4), no video pipeline
+(Phase 3), nothing deployed.
 
 Live in E2.1: media sniffing (incl. TIFF + AVIF), the image decoder
 matrix, EXIF + ICC + orientation handling, dimension guards, the decode
@@ -63,6 +64,15 @@ inference, the threshold tuning harness, the YOLOv8n logo spike (NO-GO
 for v1 — training deferred, no GPU host), model golden tests, the
 detection perf bench (4K text-det 231 ms), and the model cards — all
 parse-only / in-process so far, with no inpainter caller yet (E2.5).
+
+Live in E2.5: the LaMa ONNX runner, the tile engine for large masks,
+the pure-Rust Telea fallback, colour match, feathered paste-back,
+hi-res mode, determinism tests, the backend selection policy, the
+inpaint perf bench, memory caps (1 GiB estimate / 2 GiB RSS), the GPU
+feature flag (CPU stays default), the INT8 spike (NO-GO — below the
+SSIM floor, FP32 stays), the inpaint golden suite (unmasked PSNR
+>= 38 dB / SSIM >= 0.98), and the inpainting guide — library code so
+far, with no job caller yet (E2.8 facade / Phase 3 wiring).
 
 ## Known limitations (measured, 2026-12-07)
 
@@ -114,7 +124,8 @@ ADR-0105, ADR-0104).
   the 1 GiB cap before any tile runs (ADR-0108 §4) — so a
   full-mask 8000×8000 image (1 GiB accumulator alone) is refused
   rather than OOM-killed. Typical masks are far smaller; the
-  per-job hard RSS budget (P2-054) will own the general cap.
+  per-job hard RSS budget (P2-054, 2 GiB, PF-4005) owns the general
+  cap.
 - **LaMa fills wide, full-span holes dark.** On a flat gradient,
   a 224 px full-width band scores only ~19 dB masked PSNR even
   single-pass (the middle of the hole comes out ~25 levels too
