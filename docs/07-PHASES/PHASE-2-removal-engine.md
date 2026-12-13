@@ -408,11 +408,11 @@
 
 ## E2.6 — Output encode & metadata (area: engine/encode)
 
-- [ ] **P2-059** — Encode policy engine
+- [x] **P2-059** — Encode policy engine
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** — · **Prio:** P1
   - **Spec:** same-as-source policy per format; settings from quality policy (JPEG q>=95 4:4:4, PNG lossless, WebP q>=90); policy unit-tested against FR-Q-03.
   - **AC:**
-    - [ ] policy table test green
+    - [x] policy table test green
 
 - [ ] **P2-060** — JPEG encoder path
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-059 · **Prio:** P1
