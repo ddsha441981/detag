@@ -426,11 +426,11 @@
   - **AC:**
     - [x] bit-exact verified on fixtures
 
-- [ ] **P2-062** — WebP/AVIF policies
+- [x] **P2-062** — WebP/AVIF policies
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-061 · **Prio:** P1
   - **Spec:** WebP encode q>=90 (lossless if source lossless); AVIF behind feature flag with ADR (encode speed); format matrix doc.
   - **AC:**
-    - [ ] policies tested
+    - [x] policies tested
 
 - [ ] **P2-063** — ICC preservation
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-062 · **Prio:** P1
