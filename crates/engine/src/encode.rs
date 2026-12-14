@@ -81,7 +81,7 @@
 use detag_core::media::MediaKind;
 use image::{
     codecs::{
-        jpeg::JpegEncoder,
+        jpeg::{JpegEncoder, PixelDensity, PixelDensityUnit},
         png::{CompressionType, FilterType as PngFilterType, PngEncoder},
         webp::WebPEncoder,
     },
@@ -405,6 +405,205 @@ fn verify_metadata_policy(
                 Err("EXIF missing in output under KeepExif override".to_string())
             }
         }
+    }
+}
+
+/// Output resolution in dots per inch (P2-065, ADR-0127).
+/// Horizontal and vertical densities are kept separate so a
+/// non-square-pixel source keeps its pixel aspect; the image
+/// dimensions (and therefore the display aspect) never
+/// change on encode. Both axes must be non-zero — a zero
+/// density is not a resolution, it is a corrupt header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dpi {
+    /// Horizontal density, dots per inch.
+    pub x: u16,
+    /// Vertical density, dots per inch.
+    pub y: u16,
+}
+
+impl Dpi {
+    /// Square-pixel density (`72`, `300`, ...).
+    pub fn square(dpi: u16) -> Result<Self, String> {
+        Self::new(dpi, dpi)
+    }
+
+    /// Per-axis density; zero on either axis is refused.
+    pub fn new(x: u16, y: u16) -> Result<Self, String> {
+        if x == 0 || y == 0 {
+            return Err(format!("zero DPI refused (x={x}, y={y})"));
+        }
+        Ok(Self { x, y })
+    }
+}
+
+/// Read the resolution a container declares (P2-065).
+/// JPEG: JFIF APP0 density (unit 1 = dpi, unit 2 = dots/cm
+/// converted; unit 0 is pixel-aspect only, no resolution).
+/// PNG: pHYs chunk (unit 1 = pixels/metre converted;
+/// unit 0 is aspect only). WebP and AVIF have no DPI
+/// carrier outside EXIF (stripped by default, P2-064), so
+/// they honestly report `None` — DPI preservation is
+/// "where supported" and these formats do not support it.
+/// TIFF/video have no encode path yet and fail closed.
+pub fn extract_dpi(bytes: &[u8], kind: MediaKind) -> Result<Option<Dpi>, String> {
+    match kind {
+        MediaKind::Jpeg => extract_jpeg_dpi(bytes),
+        MediaKind::Png => extract_png_dpi(bytes),
+        MediaKind::WebP | MediaKind::Avif => Ok(None),
+        other => Err(format!("no DPI extraction for {other:?} (no encode path)")),
+    }
+}
+
+fn extract_jpeg_dpi(bytes: &[u8]) -> Result<Option<Dpi>, String> {
+    if bytes.len() < 2 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return Err("output is not a JPEG (missing SOI)".to_string());
+    }
+    let mut offset = 2usize;
+    loop {
+        if offset >= bytes.len() || bytes[offset] != 0xFF {
+            return Err(format!("truncated JPEG at offset {offset}"));
+        }
+        while offset < bytes.len() && bytes[offset] == 0xFF {
+            offset += 1;
+        }
+        if offset >= bytes.len() {
+            return Err("truncated JPEG marker".to_string());
+        }
+        let marker = bytes[offset];
+        offset += 1;
+        match marker {
+            0xDA | 0xD9 => return Ok(None),
+            0x01 | 0xD0..=0xD7 => continue,
+            0x00 => return Err(format!("invalid JPEG marker at offset {offset}")),
+            _ => {}
+        }
+        if offset + 2 > bytes.len() {
+            return Err(format!("truncated JPEG segment at offset {offset}"));
+        }
+        let length = usize::from(u16::from_be_bytes([bytes[offset], bytes[offset + 1]]));
+        if length < 2 || offset + length > bytes.len() {
+            return Err(format!("invalid JPEG segment length {length}"));
+        }
+        let payload = &bytes[offset + 2..offset + length];
+        // APP0 JFIF: "JFIF\0" ver(2) unit(1) xden(2) yden(2).
+        if marker == 0xE0 && payload.len() >= 12 && payload.starts_with(b"JFIF\0") {
+            let unit = payload[7];
+            let x = u16::from_be_bytes([payload[8], payload[9]]);
+            let y = u16::from_be_bytes([payload[10], payload[11]]);
+            return match unit {
+                0 => Ok(None),
+                1 => Dpi::new(x, y).map(Some),
+                // dots/cm -> dpi (x2.54, rounded).
+                2 => Dpi::new(
+                    ((u32::from(x) * 254 + 50) / 100) as u16,
+                    ((u32::from(y) * 254 + 50) / 100) as u16,
+                )
+                .map(Some),
+                other => Err(format!("unknown JFIF density unit {other}")),
+            };
+        }
+        offset += length;
+    }
+}
+
+fn extract_png_dpi(bytes: &[u8]) -> Result<Option<Dpi>, String> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if !bytes.starts_with(SIGNATURE) {
+        return Err("output is not a PNG (missing signature)".to_string());
+    }
+    let mut offset = SIGNATURE.len();
+    loop {
+        if offset + 8 > bytes.len() {
+            return Err(format!("truncated PNG chunk at offset {offset}"));
+        }
+        let length = u32::from_be_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ]) as usize;
+        let chunk_type = &bytes[offset + 4..offset + 8];
+        let data_start = offset + 8;
+        if data_start + length + 4 > bytes.len() {
+            return Err(format!("truncated PNG chunk at offset {offset}"));
+        }
+        let data = &bytes[data_start..data_start + length];
+        match chunk_type {
+            // pHYs: x ppm(4) y ppm(4) unit(1); 1 = metre.
+            b"pHYs" if data.len() == 9 => {
+                if data[8] != 1 {
+                    return Ok(None);
+                }
+                let ppm = |v: &[u8]| u32::from_be_bytes([v[0], v[1], v[2], v[3]]);
+                // ppm -> dpi: dpi = ppm * 0.0254, rounded.
+                let to_dpi = |ppm: u32| ((u64::from(ppm) * 254 + 5000) / 10000) as u16;
+                return Dpi::new(to_dpi(ppm(&data[0..4])), to_dpi(ppm(&data[4..8]))).map(Some);
+            }
+            b"IEND" => return Ok(None),
+            _ => {}
+        }
+        offset = data_start + length + 4;
+    }
+}
+
+/// PNG CRC-32 (IEEE, reflected) for chunk splicing.
+fn png_crc32(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// Splice a pHYs chunk in right after IHDR (P2-065): the
+/// `image` PNG encoder exposes no pixel-dimensions API, so
+/// the chunk is written directly (length, type, data, CRC)
+/// at the one position the PNG spec allows it before PLTE/
+/// IDAT. dpi -> ppm is `round(dpi / 0.0254)`; 72 -> 2835
+/// and 300 -> 11811, both of which extract back exactly.
+fn splice_png_phys(bytes: &[u8], dpi: Dpi) -> Result<Vec<u8>, String> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if !bytes.starts_with(SIGNATURE) || bytes.len() < 33 || &bytes[12..16] != b"IHDR" {
+        return Err("cannot splice pHYs: not a PNG with leading IHDR".to_string());
+    }
+    // signature(8) + IHDR chunk(4 len + 4 type + 13 data + 4 crc)
+    let ihdr_end = 8 + 25;
+    let to_ppm = |dpi: u16| ((u32::from(dpi) * 10000 + 127) / 254).to_be_bytes();
+    let mut chunk = Vec::with_capacity(21);
+    chunk.extend_from_slice(&9u32.to_be_bytes());
+    let crc_start = chunk.len();
+    chunk.extend_from_slice(b"pHYs");
+    chunk.extend_from_slice(&to_ppm(dpi.x));
+    chunk.extend_from_slice(&to_ppm(dpi.y));
+    chunk.push(1); // unit: metre
+    let crc = png_crc32(&chunk[crc_start..]);
+    chunk.extend_from_slice(&crc.to_be_bytes());
+    let mut out = Vec::with_capacity(bytes.len() + chunk.len());
+    out.extend_from_slice(&bytes[..ihdr_end]);
+    out.extend_from_slice(&chunk);
+    out.extend_from_slice(&bytes[ihdr_end..]);
+    Ok(out)
+}
+
+/// Prove the encoded bytes declare exactly the intended
+/// DPI (P2-065), by extracting it back. `None` intended
+/// means the output must declare no resolution either —
+/// an encoder-invented default would silently change the
+/// print size. Any mismatch is PF-4006-class.
+fn verify_dpi(bytes: &[u8], kind: MediaKind, dpi: Option<Dpi>) -> Result<(), String> {
+    let back = extract_dpi(bytes, kind)?;
+    if back == dpi {
+        Ok(())
+    } else {
+        Err(format!("output DPI {back:?} != intended {dpi:?}"))
     }
 }
 
@@ -928,6 +1127,10 @@ pub struct JpegEncodeReport {
     /// container scan proved it (P2-064, ADR-0126); false
     /// only under the risky KeepExif override.
     pub exif_stripped: bool,
+    /// Resolution declared in the output JFIF header,
+    /// preserved from the source (P2-065, ADR-0127);
+    /// `None` when the source declared none.
+    pub dpi: Option<Dpi>,
 }
 
 impl JpegEncodeReport {
@@ -1105,7 +1308,12 @@ pub fn encode_jpeg_with_metadata(
     policy: MetadataPolicy<'_>,
 ) -> Result<EncodedJpeg, JpegEncodeError> {
     let estimated = estimate_jpeg_source_quality(source)?.estimated_quality;
-    encode_jpeg_inner(image, Some(estimated), source.len(), icc, policy)
+    // P2-065: preserve the source resolution where the
+    // format supports it (JFIF APP0). A malformed density
+    // header fails closed rather than guessing a print size.
+    let dpi = extract_dpi(source, MediaKind::Jpeg)
+        .map_err(|detail| JpegEncodeError::MetadataMismatch { detail })?;
+    encode_jpeg_inner(image, Some(estimated), source.len(), icc, policy, dpi)
 }
 
 /// Re-encode `image` as JPEG at the ladder target for an
@@ -1121,6 +1329,7 @@ pub fn encode_jpeg_with_estimated_quality(
         source_bytes,
         None,
         MetadataPolicy::Strip,
+        None,
     )
 }
 
@@ -1130,6 +1339,7 @@ fn encode_jpeg_inner(
     source_bytes: usize,
     icc: Option<&[u8]>,
     policy: MetadataPolicy<'_>,
+    dpi: Option<Dpi>,
 ) -> Result<EncodedJpeg, JpegEncodeError> {
     policy
         .validate()
@@ -1142,6 +1352,12 @@ fn encode_jpeg_inner(
     let settings = EncodeSettings::jpeg(target)?;
     let mut out = Cursor::new(Vec::new());
     let mut encoder = JpegEncoder::new_with_quality(&mut out, target);
+    if let Some(dpi) = dpi {
+        encoder.set_pixel_density(PixelDensity {
+            density: (dpi.x, dpi.y),
+            unit: PixelDensityUnit::Inches,
+        });
+    }
     if let Some(profile) = icc {
         encoder
             .set_icc_profile(profile.to_vec())
@@ -1170,6 +1386,8 @@ fn encode_jpeg_inner(
         .map_err(|detail| JpegEncodeError::IccMismatch { detail })?;
     verify_metadata_policy(&bytes, MediaKind::Jpeg, policy)
         .map_err(|detail| JpegEncodeError::MetadataMismatch { detail })?;
+    verify_dpi(&bytes, MediaKind::Jpeg, dpi)
+        .map_err(|detail| JpegEncodeError::MetadataMismatch { detail })?;
     Ok(EncodedJpeg {
         report: JpegEncodeReport {
             estimated_source_q,
@@ -1182,6 +1400,7 @@ fn encode_jpeg_inner(
             output_bytes: bytes.len(),
             icc_embedded: icc.is_some(),
             exif_stripped: policy.is_strip(),
+            dpi,
         },
         bytes,
     })
@@ -1342,6 +1561,9 @@ pub struct PngEncodeReport {
     /// post-encode (P2-064, ADR-0126); false only under
     /// the risky KeepExif override.
     pub exif_stripped: bool,
+    /// Resolution declared in the output pHYs chunk
+    /// (P2-065, ADR-0127); `None` when none was preserved.
+    pub dpi: Option<Dpi>,
 }
 
 impl PngEncodeReport {
@@ -1629,6 +1851,7 @@ pub fn verify_png_lossless(
         output_bytes: bytes.len(),
         icc_embedded: false,
         exif_stripped: true,
+        dpi: None,
     })
 }
 
@@ -1670,6 +1893,22 @@ pub fn encode_png_with_metadata(
     icc: Option<&[u8]>,
     policy: MetadataPolicy<'_>,
 ) -> Result<EncodedPng, PngEncodeError> {
+    encode_png_with_dpi(image, mask, icc, policy, None)
+}
+
+/// [`encode_png_with_metadata`] preserving the source
+/// resolution (P2-065): a pHYs chunk is spliced after IHDR
+/// and extracted back for proof; mismatch is PF-4006,
+/// bytes never returned. Dimensions never change, so the
+/// aspect is preserved by construction and by the
+/// lossless decode-back verify below.
+pub fn encode_png_with_dpi(
+    image: &DynamicImage,
+    mask: &GrayImage,
+    icc: Option<&[u8]>,
+    policy: MetadataPolicy<'_>,
+    dpi: Option<Dpi>,
+) -> Result<EncodedPng, PngEncodeError> {
     policy
         .validate()
         .map_err(|detail| PngEncodeError::RoundtripMismatch { detail })?;
@@ -1692,14 +1931,21 @@ pub fn encode_png_with_metadata(
         })?;
     }
     image.write_with_encoder(encoder)?;
-    let bytes = out.into_inner();
+    let bytes = match dpi {
+        Some(dpi) => splice_png_phys(&out.into_inner(), dpi)
+            .map_err(|detail| PngEncodeError::RoundtripMismatch { detail })?,
+        None => out.into_inner(),
+    };
     verify_icc_embedded(&bytes, MediaKind::Png, icc)
         .map_err(|detail| PngEncodeError::RoundtripMismatch { detail })?;
     verify_metadata_policy(&bytes, MediaKind::Png, policy)
         .map_err(|detail| PngEncodeError::RoundtripMismatch { detail })?;
+    verify_dpi(&bytes, MediaKind::Png, dpi)
+        .map_err(|detail| PngEncodeError::RoundtripMismatch { detail })?;
     let mut report = verify_png_lossless(image, &bytes, mask)?;
     report.icc_embedded = icc.is_some();
     report.exif_stripped = policy.is_strip();
+    report.dpi = dpi;
     // Whole-frame proof: an all-unmasked mask hashes every
     // pixel, so this catches encoder corruption inside the
     // fill region too, before the bytes can leave.
@@ -3370,5 +3616,115 @@ mod tests {
         assert!(!kept.report.exif_stripped);
         let presence = scan_metadata_presence(&kept.bytes, MediaKind::Avif).expect("scan");
         assert!(presence.exif && !presence.xmp, "{presence:?}");
+    }
+
+    // ---- P2-065 DPI/aspect metadata (ADR-0127) ----
+
+    /// Patch a JPEG's JFIF density in place: the fixture
+    /// source for the preservation tests (72 / 300 dpi).
+    fn jpeg_source_with_dpi(image: &DynamicImage, dpi: u16) -> Vec<u8> {
+        let plain = encode_jpeg_with_estimated_quality(image, Some(90), 0).expect("seed jpeg");
+        let mut bytes = plain.bytes;
+        // APP0 sits right after SOI in our encoder's output:
+        // FF D8 | FF E0 len(2) "JFIF\0" ver(2) unit xden yden.
+        assert_eq!(&bytes[6..11], b"JFIF\0");
+        bytes[13] = 1; // unit: dpi
+        bytes[14..16].copy_from_slice(&dpi.to_be_bytes());
+        bytes[16..18].copy_from_slice(&dpi.to_be_bytes());
+        bytes
+    }
+
+    #[test]
+    fn dpi_jpeg_preserved_72_and_300() {
+        let image = gradient_rgb_image(); // 48x32, non-square
+        for dpi in [72u16, 300] {
+            let source = jpeg_source_with_dpi(&image, dpi);
+            assert_eq!(
+                extract_dpi(&source, MediaKind::Jpeg).expect("extract"),
+                Some(Dpi::square(dpi).unwrap())
+            );
+            let encoded = encode_jpeg(&image, &source).expect("jpeg dpi");
+            assert_eq!(encoded.report.dpi, Some(Dpi::square(dpi).unwrap()));
+            assert_eq!(
+                extract_dpi(&encoded.bytes, MediaKind::Jpeg).expect("extract back"),
+                Some(Dpi::square(dpi).unwrap())
+            );
+            // Aspect never changes: dims identical.
+            assert_eq!((encoded.report.width, encoded.report.height), (48, 32));
+        }
+    }
+
+    #[test]
+    fn dpi_jpeg_absent_stays_absent() {
+        // Aspect-only JFIF (unit 0, the encoder default) is
+        // not a resolution and must not invent one.
+        let image = gradient_rgb_image();
+        let source = encode_jpeg_with_estimated_quality(&image, Some(90), 0)
+            .expect("seed")
+            .bytes;
+        assert_eq!(extract_dpi(&source, MediaKind::Jpeg).unwrap(), None);
+        let encoded = encode_jpeg(&image, &source).expect("jpeg no dpi");
+        assert_eq!(encoded.report.dpi, None);
+        assert_eq!(extract_dpi(&encoded.bytes, MediaKind::Jpeg).unwrap(), None);
+    }
+
+    #[test]
+    fn dpi_png_preserved_72_and_300() {
+        let image = gradient_rgb_image();
+        let mask = GrayImage::new(image.width(), image.height());
+        for dpi in [72u16, 300] {
+            let encoded = encode_png_with_dpi(
+                &image,
+                &mask,
+                None,
+                MetadataPolicy::Strip,
+                Some(Dpi::square(dpi).unwrap()),
+            )
+            .expect("png dpi");
+            assert_eq!(encoded.report.dpi, Some(Dpi::square(dpi).unwrap()));
+            assert_eq!(
+                extract_dpi(&encoded.bytes, MediaKind::Png).expect("extract back"),
+                Some(Dpi::square(dpi).unwrap())
+            );
+            assert_eq!((encoded.report.width, encoded.report.height), (48, 32));
+            // pHYs is a well-formed chunk: decode still works.
+            let decoded = crate::intake::decode_image(&encoded.bytes, MediaKind::Png)
+                .expect("decode back")
+                .image;
+            assert_eq!((decoded.width(), decoded.height()), (48, 32));
+        }
+        let plain = encode_png(&image, &mask).expect("png plain");
+        assert_eq!(plain.report.dpi, None);
+        assert_eq!(extract_dpi(&plain.bytes, MediaKind::Png).unwrap(), None);
+    }
+
+    #[test]
+    fn dpi_non_square_axes_preserved() {
+        let image = gradient_rgb_image();
+        let mask = GrayImage::new(image.width(), image.height());
+        let dpi = Dpi::new(300, 150).unwrap();
+        let encoded = encode_png_with_dpi(&image, &mask, None, MetadataPolicy::Strip, Some(dpi))
+            .expect("png dpi xy");
+        assert_eq!(
+            extract_dpi(&encoded.bytes, MediaKind::Png).unwrap(),
+            Some(dpi)
+        );
+    }
+
+    #[test]
+    fn dpi_webp_avif_have_no_carrier() {
+        // Where supported = JPEG/PNG. WebP/AVIF declare no
+        // DPI outside EXIF, so extraction honestly says None.
+        let image = gradient_rgb_image();
+        let webp = encode_webp(&image, true).expect("webp");
+        assert_eq!(extract_dpi(&webp.bytes, MediaKind::WebP).unwrap(), None);
+        assert!(extract_dpi(&webp.bytes, MediaKind::Tiff).is_err());
+    }
+
+    #[test]
+    fn dpi_zero_refused() {
+        assert!(Dpi::square(0).is_err());
+        assert!(Dpi::new(300, 0).is_err());
+        assert!(Dpi::new(0, 300).is_err());
     }
 }

@@ -444,11 +444,11 @@
   - **AC:**
     - [x] strip default verified
 
-- [ ] **P2-065** — DPI/aspect metadata
+- [x] **P2-065** — DPI/aspect metadata
   - **Type:** feat · **Area:** engine/encode · **Est:** S · **Deps:** P2-064 · **Prio:** P1
   - **Spec:** Preserve DPI where supported; aspect never changes; 72/300dpi fixture tests.
   - **AC:**
-    - [ ] DPI preserved
+    - [x] DPI preserved
 
 - [ ] **P2-066** — Output naming/keys
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-065 · **Prio:** P1
