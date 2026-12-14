@@ -22,12 +22,12 @@
 //!   yuv420p, audio stream-copy (`-c:a copy`, bit-exact). The
 //!   container stays the source container; Phase 3 owns any
 //!   container/codec swap rule.
-//! - AVIF: deferred to P2-062 (feature flag + ADR on encode
-//!   speed/quality). The policy fails closed with
-//!   [`EncodePolicyError::Deferred`] instead of inventing a
-//!   quality floor or silently swapping format — intake already
-//!   feature-gates AVIF decode (ADR-0071), so an AVIF job only
-//!   reaches encode when the operator opted in.
+//! - AVIF: q >= 90 at ravif speed 8, behind the `avif` cargo
+//!   feature (ADR-0124 — speed 8 matched speed 6's size at
+//!   half the encode time in the probe; speed 10 was 59%
+//!   larger). Without the feature the policy fails closed
+//!   with [`EncodePolicyError::FeatureDisabled`], the same
+//!   gate intake puts on AVIF decode (ADR-0071).
 //!
 //! The floors are constants, and every constructor validates
 //! against them: a later ticket may raise quality above a floor
@@ -44,6 +44,16 @@
 //! (`max(95, estimated)`), re-encode 4:4:4, and return the
 //! settings in a report struct for the quality report. ICC,
 //! EXIF and DPI preservation are P2-063..P2-065, not this path.
+//!
+//! P2-062 (ADR-0124) adds the WebP/AVIF paths and the format
+//! matrix doc (`docs/format-matrix.md`). The `image` crate's
+//! WebP encoder is lossless-only (VP8L; lossy needs libwebp),
+//! so [`encode_webp`] writes lossless for BOTH source kinds:
+//! a lossy source's q >= 90 floor (FR-Q-03) is exceeded, not
+//! merely met — pixels round-trip bit-exact — at a size cost
+//! the P2-067 bench measures. No libwebp native dependency
+//! enters v1 for a smaller file. [`encode_avif`] exists only
+//! under the `avif` feature; without it, it fails closed.
 //!
 //! P2-061 (ADR-0123) adds the PNG lossless path: encode at the
 //! source bit depth, decode the bytes back, and prove the
@@ -62,6 +72,7 @@ use image::{
     codecs::{
         jpeg::JpegEncoder,
         png::{CompressionType, FilterType as PngFilterType, PngEncoder},
+        webp::WebPEncoder,
     },
     ColorType, DynamicImage, GrayImage, ImageBuffer, Pixel,
 };
@@ -77,6 +88,22 @@ pub const JPEG_DEFAULT_QUALITY: u8 = JPEG_MIN_QUALITY;
 pub const WEBP_MIN_QUALITY: u8 = 90;
 /// Default WebP lossy quality: the floor.
 pub const WEBP_DEFAULT_QUALITY: u8 = WEBP_MIN_QUALITY;
+/// AVIF re-encode quality floor (ADR-0124: same floor as
+/// WebP lossy; FR-Q-03 names no AVIF number, so the policy
+/// adopts the nearest still-image floor instead of the
+/// encoder's q80 default).
+pub const AVIF_MIN_QUALITY: u8 = 90;
+/// Default AVIF quality: the floor.
+pub const AVIF_DEFAULT_QUALITY: u8 = AVIF_MIN_QUALITY;
+/// Default ravif speed (1 slowest/best ..= 10 fastest).
+/// ADR-0124 probe (512x512, release): speed 6 = 2173 ms /
+/// 23882 B, speed 8 = 1126 ms / 23847 B, speed 10 = 364 ms /
+/// 37902 B — speed 8 keeps speed 6's size at half the time.
+pub const AVIF_DEFAULT_SPEED: u8 = 8;
+/// Slowest ravif speed.
+pub const AVIF_MIN_SPEED: u8 = 1;
+/// Fastest ravif speed.
+pub const AVIF_MAX_SPEED: u8 = 10;
 /// Video CRF ceiling (FR-Q-03: CRF <= 16; lower is better).
 pub const VIDEO_MAX_CRF: u8 = 16;
 /// Default video CRF: the ceiling.
@@ -157,6 +184,15 @@ pub enum EncodeSettings {
         /// Encoder quality, 90..=100.
         quality: u8,
     },
+    /// AVIF lossy at `quality` (>= 90) and ravif `speed`
+    /// (1..=10, default 8 — ADR-0124). Only encodable under
+    /// the `avif` cargo feature.
+    Avif {
+        /// Encoder quality, 90..=100.
+        quality: u8,
+        /// ravif speed, 1..=10 (higher is faster).
+        speed: u8,
+    },
     /// TIFF, lossless, at the source bit depth.
     TiffLossless {
         /// Bits per channel: 8 or 16, as decoded.
@@ -193,6 +229,14 @@ impl EncodeSettings {
         Ok(settings)
     }
 
+    /// AVIF settings at `quality`/`speed`; rejects
+    /// below-floor quality or an off-scale speed.
+    pub fn avif(quality: u8, speed: u8) -> Result<Self, EncodePolicyError> {
+        let settings = Self::Avif { quality, speed };
+        settings.validate()?;
+        Ok(settings)
+    }
+
     /// Video settings at `crf`; rejects anything above the
     /// FR-Q-03 ceiling or the libx264 scale.
     pub fn video(crf: u8) -> Result<Self, EncodePolicyError> {
@@ -214,6 +258,13 @@ impl EncodeSettings {
             Self::PngLossless { bit_depth } => check_bit_depth("png", bit_depth),
             Self::WebpLossless => Ok(()),
             Self::WebpLossy { quality } => check_quality("webp", quality, WEBP_MIN_QUALITY),
+            Self::Avif { quality, speed } => {
+                check_quality("avif", quality, AVIF_MIN_QUALITY)?;
+                if !(AVIF_MIN_SPEED..=AVIF_MAX_SPEED).contains(&speed) {
+                    return Err(EncodePolicyError::InvalidAvifSpeed { speed });
+                }
+                Ok(())
+            }
             Self::TiffLossless { bit_depth } => check_bit_depth("tiff", bit_depth),
             Self::Video { crf, .. } => {
                 if crf > MAX_CRF {
@@ -242,6 +293,7 @@ impl EncodeSettings {
             }
             Self::WebpLossless => "webp lossless".to_string(),
             Self::WebpLossy { quality } => format!("webp q{quality}"),
+            Self::Avif { quality, speed } => format!("avif q{quality} speed{speed}"),
             Self::TiffLossless { bit_depth } => {
                 format!("tiff lossless {bit_depth}-bit")
             }
@@ -376,6 +428,21 @@ pub enum EncodePolicyError {
         /// The rejected output kind.
         output_kind: MediaKind,
     },
+    /// AVIF speed off the ravif scale (not 1..=10).
+    #[error("invalid avif speed {speed} (scale is 1..=10)")]
+    InvalidAvifSpeed {
+        /// The rejected speed.
+        speed: u8,
+    },
+    /// The format needs a cargo feature that is off (AVIF
+    /// without `avif`); fail closed, never swap format.
+    #[error("encode policy for {kind:?} needs the '{feature}' feature")]
+    FeatureDisabled {
+        /// The gated kind.
+        kind: MediaKind,
+        /// The cargo feature that enables it.
+        feature: &'static str,
+    },
     /// The format's encode policy is owned by a later ticket;
     /// fail closed rather than invent settings.
     #[error("encode policy for {kind:?} is deferred to {ticket}")]
@@ -424,10 +491,17 @@ pub fn encode_policy(
             EncodeSettings::video(VIDEO_DEFAULT_CRF)?
         }
         MediaKind::Avif => {
-            return Err(EncodePolicyError::Deferred {
-                kind: MediaKind::Avif,
-                ticket: "P2-062",
-            });
+            #[cfg(feature = "avif")]
+            {
+                EncodeSettings::avif(AVIF_DEFAULT_QUALITY, AVIF_DEFAULT_SPEED)?
+            }
+            #[cfg(not(feature = "avif"))]
+            {
+                return Err(EncodePolicyError::FeatureDisabled {
+                    kind: MediaKind::Avif,
+                    feature: "avif",
+                });
+            }
         }
     };
     let policy = EncodePolicy {
@@ -1164,6 +1238,330 @@ pub fn encode_png(image: &DynamicImage, mask: &GrayImage) -> Result<EncodedPng, 
     Ok(EncodedPng { bytes, report })
 }
 
+// ---- P2-062 WebP / AVIF encoder paths (ADR-0124) ----
+
+/// The encode settings + proof stored for the quality
+/// report on the WebP path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebpEncodeReport {
+    /// The validated policy settings: `webp lossless` for a
+    /// lossless source, `webp q90` for a lossy one. The
+    /// bytes are lossless either way (see
+    /// `actual_lossless`).
+    pub settings: EncodeSettings,
+    /// True when the source encoding was lossless (VP8L).
+    pub source_lossless: bool,
+    /// Always true in v1: the `image` crate's WebP encoder
+    /// is lossless-only, so a lossy source is re-encoded
+    /// bit-exact instead of at q90 (ADR-0124). Recorded so
+    /// the report never claims a lossy encode happened.
+    pub actual_lossless: bool,
+    /// Output width in pixels (identical to the input).
+    pub width: u32,
+    /// Output height in pixels (identical to the input).
+    pub height: u32,
+    /// Colour type encoded (Rgb8 or Rgba8).
+    pub color: ColorType,
+    /// Output byte length, for the size-ratio record.
+    pub output_bytes: usize,
+}
+
+impl WebpEncodeReport {
+    /// One-line settings summary for logs and the report.
+    pub fn summary(&self) -> String {
+        format!(
+            "{} (encoded lossless VP8L, bit-exact verified)",
+            self.settings.summary()
+        )
+    }
+}
+
+/// A re-encoded WebP plus its report. Only constructed
+/// after the decode-back pixel-exact verify passes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodedWebp {
+    /// The encoded WebP bytes (RIFF/WEBP, VP8L chunk).
+    pub bytes: Vec<u8>,
+    /// Settings used + lossless proof, for the report.
+    pub report: WebpEncodeReport,
+}
+
+/// Why the WebP path refused or failed. Fail-closed: an
+/// unsupported colour type is never silently converted
+/// (16-bit would downsample), and a round-trip mismatch
+/// is PF-4006, never a degraded file.
+#[derive(Debug, thiserror::Error)]
+pub enum WebpEncodeError {
+    /// The encode policy rejected the settings.
+    #[error(transparent)]
+    Policy(#[from] EncodePolicyError),
+    /// The image colour type cannot be WebP-encoded
+    /// without losing data (only Rgb8/Rgba8 are accepted;
+    /// decoded WebP is always one of those).
+    #[error("WebP encode does not accept {color:?} without lossy conversion")]
+    UnsupportedColorType {
+        /// The refused colour type.
+        color: ColorType,
+    },
+    /// Zero dimensions: nothing to encode.
+    #[error("invalid WebP dimensions {width}x{height}")]
+    InvalidDimensions {
+        /// Image width.
+        width: u32,
+        /// Image height.
+        height: u32,
+    },
+    /// The decoded output does not reproduce the reference
+    /// bit-exact. PF-4006, 500 — a pipeline bug.
+    #[error("WebP roundtrip mismatch (PF-4006): {detail}")]
+    RoundtripMismatch {
+        /// What disagreed (dims/pixels, no pixel dump).
+        detail: String,
+    },
+    /// The underlying encoder failed.
+    #[error("WebP encode failed: {0}")]
+    Image(#[from] image::ImageError),
+}
+
+impl WebpEncodeError {
+    /// The PF error code this failure maps to, or `None`:
+    /// only the round-trip mismatch has one (PF-4006).
+    pub fn pf_code(&self) -> Option<&'static str> {
+        match self {
+            Self::RoundtripMismatch { .. } => Some("PF-4006"),
+            _ => None,
+        }
+    }
+}
+
+/// Encode `image` as WebP under the P2-059 policy for a
+/// source whose losslessness is `source_lossless`.
+///
+/// The bytes are ALWAYS lossless VP8L (ADR-0124): the
+/// `image` crate has no lossy WebP encoder, and adding
+/// libwebp for a smaller file is not a v1 trade. A lossless
+/// source stays lossless (FR-Q-03); a lossy source's q90
+/// floor is exceeded — the decode-back verify proves the
+/// output pixels are bit-exact, alpha included, or the
+/// encode fails PF-4006 and returns no bytes. ICC/EXIF/DPI
+/// embedding is P2-063..P2-065, not this path.
+pub fn encode_webp(
+    image: &DynamicImage,
+    source_lossless: bool,
+) -> Result<EncodedWebp, WebpEncodeError> {
+    let (width, height) = (image.width(), image.height());
+    if width == 0 || height == 0 {
+        return Err(WebpEncodeError::InvalidDimensions { width, height });
+    }
+    if !matches!(image.color(), ColorType::Rgb8 | ColorType::Rgba8) {
+        return Err(WebpEncodeError::UnsupportedColorType {
+            color: image.color(),
+        });
+    }
+    let settings = encode_policy(
+        MediaKind::WebP,
+        SourceTraits {
+            lossless: source_lossless,
+            bit_depth: 8,
+        },
+    )?
+    .settings;
+    let mut out = Cursor::new(Vec::new());
+    image.write_with_encoder(WebPEncoder::new_lossless(&mut out))?;
+    let bytes = out.into_inner();
+    // Decode-back proof: forced WebP decode (P2-002), same
+    // dims, pixels bit-exact in RGBA space (an Rgb8 source
+    // decodes with alpha 255, so the comparison is exact,
+    // not approximate).
+    let decoded = crate::intake::decode_image(&bytes, MediaKind::WebP).map_err(|e| {
+        WebpEncodeError::RoundtripMismatch {
+            detail: format!("output does not decode as WebP: {e}"),
+        }
+    })?;
+    let output = &decoded.image;
+    if (output.width(), output.height()) != (width, height) || output.to_rgba8() != image.to_rgba8()
+    {
+        return Err(WebpEncodeError::RoundtripMismatch {
+            detail: format!(
+                "decoded {}x{} {:?} != reference {width}x{height} {:?} bit-exact",
+                output.width(),
+                output.height(),
+                output.color(),
+                image.color()
+            ),
+        });
+    }
+    Ok(EncodedWebp {
+        report: WebpEncodeReport {
+            settings,
+            source_lossless,
+            actual_lossless: true,
+            width,
+            height,
+            color: image.color(),
+            output_bytes: bytes.len(),
+        },
+        bytes,
+    })
+}
+
+/// The encode settings stored for the quality report on
+/// the AVIF path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvifEncodeReport {
+    /// The validated policy settings (`avif q90 speed8`).
+    pub settings: EncodeSettings,
+    /// Output width in pixels (identical to the input).
+    pub width: u32,
+    /// Output height in pixels (identical to the input).
+    pub height: u32,
+    /// Colour type encoded (Rgb8 or Rgba8, 8-bit only —
+    /// ravif here is BitDepth::Eight, ADR-0124).
+    pub color: ColorType,
+    /// Output byte length, for the size-ratio record.
+    pub output_bytes: usize,
+}
+
+impl AvifEncodeReport {
+    /// One-line settings summary for logs and the report.
+    pub fn summary(&self) -> String {
+        format!("{} (decode-back dims verified)", self.settings.summary())
+    }
+}
+
+/// A re-encoded AVIF plus its report. Only constructed
+/// after the decode-back dimension verify passes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodedAvif {
+    /// The encoded AVIF bytes (ftyp `avif` brand).
+    pub bytes: Vec<u8>,
+    /// Settings used, for the report.
+    pub report: AvifEncodeReport,
+}
+
+/// Why the AVIF path refused or failed. Fail-closed: the
+/// feature gate, an unsupported colour type (16-bit would
+/// downsample to ravif's 8-bit), or a decode-back mismatch
+/// (PF-4006) — never a silent format swap or degradation.
+#[derive(Debug, thiserror::Error)]
+pub enum AvifEncodeError {
+    /// The encode policy rejected the settings.
+    #[error(transparent)]
+    Policy(#[from] EncodePolicyError),
+    /// The `avif` cargo feature is off.
+    #[error("AVIF encode needs the 'avif' feature")]
+    FeatureDisabled,
+    /// The image colour type cannot be AVIF-encoded
+    /// without losing data (only Rgb8/Rgba8 accepted).
+    #[error("AVIF encode does not accept {color:?} without lossy conversion")]
+    UnsupportedColorType {
+        /// The refused colour type.
+        color: ColorType,
+    },
+    /// Zero dimensions: nothing to encode.
+    #[error("invalid AVIF dimensions {width}x{height}")]
+    InvalidDimensions {
+        /// Image width.
+        width: u32,
+        /// Image height.
+        height: u32,
+    },
+    /// The decoded output does not match the reference
+    /// dimensions. PF-4006, 500 — a pipeline bug.
+    #[error("AVIF roundtrip mismatch (PF-4006): {detail}")]
+    RoundtripMismatch {
+        /// What disagreed (dims, no pixel dump).
+        detail: String,
+    },
+    /// The underlying encoder failed.
+    #[error("AVIF encode failed: {0}")]
+    Image(#[from] image::ImageError),
+}
+
+impl AvifEncodeError {
+    /// The PF error code this failure maps to, or `None`:
+    /// only the round-trip mismatch has one (PF-4006).
+    pub fn pf_code(&self) -> Option<&'static str> {
+        match self {
+            Self::RoundtripMismatch { .. } => Some("PF-4006"),
+            _ => None,
+        }
+    }
+}
+
+/// Encode `image` as AVIF at the policy settings
+/// (q90, ravif speed 8 — ADR-0124), then decode the bytes
+/// back and verify the dimensions before returning them.
+/// AVIF is lossy, so there is no pixel-exact proof; the
+/// quality floor is the policy's, and the corrupted-output
+/// guard (P2-069) re-checks decodeability at delivery.
+///
+/// Without the `avif` cargo feature this fails closed
+/// with [`AvifEncodeError::FeatureDisabled`] — the same
+/// gate intake puts on AVIF decode (ADR-0071). ICC/EXIF/
+/// DPI embedding is P2-063..P2-065, not this path.
+pub fn encode_avif(image: &DynamicImage) -> Result<EncodedAvif, AvifEncodeError> {
+    let (width, height) = (image.width(), image.height());
+    if width == 0 || height == 0 {
+        return Err(AvifEncodeError::InvalidDimensions { width, height });
+    }
+    if !matches!(image.color(), ColorType::Rgb8 | ColorType::Rgba8) {
+        return Err(AvifEncodeError::UnsupportedColorType {
+            color: image.color(),
+        });
+    }
+    let settings = encode_policy(MediaKind::Avif, SourceTraits::default())
+        .map_err(|e| match e {
+            EncodePolicyError::FeatureDisabled { .. } => AvifEncodeError::FeatureDisabled,
+            other => AvifEncodeError::Policy(other),
+        })?
+        .settings;
+    #[cfg(feature = "avif")]
+    {
+        let EncodeSettings::Avif { quality, speed } = settings else {
+            unreachable!("avif policy returns avif settings");
+        };
+        let mut out = Cursor::new(Vec::new());
+        image.write_with_encoder(image::codecs::avif::AvifEncoder::new_with_speed_quality(
+            &mut out, speed, quality,
+        ))?;
+        let bytes = out.into_inner();
+        let decoded = crate::intake::decode_image(&bytes, MediaKind::Avif).map_err(|e| {
+            AvifEncodeError::RoundtripMismatch {
+                detail: format!("output does not decode as AVIF: {e}"),
+            }
+        })?;
+        let output = &decoded.image;
+        if (output.width(), output.height()) != (width, height) {
+            return Err(AvifEncodeError::RoundtripMismatch {
+                detail: format!(
+                    "decoded {}x{} != reference {width}x{height}",
+                    output.width(),
+                    output.height()
+                ),
+            });
+        }
+        Ok(EncodedAvif {
+            report: AvifEncodeReport {
+                settings,
+                width,
+                height,
+                color: image.color(),
+                output_bytes: bytes.len(),
+            },
+            bytes,
+        })
+    }
+    #[cfg(not(feature = "avif"))]
+    {
+        // encode_policy above already returned
+        // FeatureDisabled; this is unreachable in practice
+        // but keeps the fail-closed shape explicit.
+        let _ = settings;
+        Err(AvifEncodeError::FeatureDisabled)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1240,9 +1638,15 @@ mod tests {
             (
                 MediaKind::Avif,
                 SourceTraits::default(),
-                Err(EncodePolicyError::Deferred {
+                #[cfg(feature = "avif")]
+                Ok(EncodeSettings::Avif {
+                    quality: 90,
+                    speed: 8,
+                }),
+                #[cfg(not(feature = "avif"))]
+                Err(EncodePolicyError::FeatureDisabled {
                     kind: MediaKind::Avif,
-                    ticket: "P2-062",
+                    feature: "avif",
                 }),
             ),
         ];
@@ -1928,5 +2332,159 @@ mod tests {
             verify_png_lossless(&image, &encoded.bytes, &full).expect("full mask verifies");
         assert_eq!(report.unmasked_pixels, 0);
         assert_eq!(report.unmasked_sha256, hash.sha256);
+    }
+    // ---- P2-062 WebP / AVIF policies (ADR-0124) ----
+
+    #[test]
+    fn avif_constructor_rejects_below_floor_and_off_scale_speed() {
+        assert!(matches!(
+            EncodeSettings::avif(89, 8),
+            Err(EncodePolicyError::BelowFloor { .. })
+        ));
+        assert!(EncodeSettings::avif(90, 8).is_ok());
+        assert!(EncodeSettings::avif(100, 1).is_ok());
+        assert_eq!(
+            EncodeSettings::avif(90, 0),
+            Err(EncodePolicyError::InvalidAvifSpeed { speed: 0 })
+        );
+        assert_eq!(
+            EncodeSettings::avif(90, 11),
+            Err(EncodePolicyError::InvalidAvifSpeed { speed: 11 })
+        );
+        assert_eq!(
+            EncodeSettings::avif(90, 8).unwrap().summary(),
+            "avif q90 speed8"
+        );
+    }
+
+    #[test]
+    fn webp_lossless_source_encodes_bit_exact_vp8l() {
+        let image = gradient_rgb_image();
+        let encoded = encode_webp(&image, true).expect("webp encode");
+        assert_eq!(&encoded.bytes[0..4], b"RIFF");
+        assert_eq!(&encoded.bytes[8..12], b"WEBP");
+        assert_eq!(&encoded.bytes[12..16], b"VP8L");
+        assert_eq!(encoded.report.settings, EncodeSettings::WebpLossless);
+        assert!(encoded.report.source_lossless);
+        assert!(encoded.report.actual_lossless);
+        let decoded = crate::intake::decode_image(&encoded.bytes, MediaKind::WebP)
+            .expect("decode back")
+            .image;
+        assert_eq!(decoded.to_rgba8(), image.to_rgba8());
+    }
+
+    #[test]
+    fn webp_lossy_source_exceeds_q90_floor_bit_exact() {
+        // ADR-0124: no lossy encoder in-tree, so a lossy
+        // source is re-encoded lossless — the q90 policy
+        // setting is recorded, the bytes are VP8L, and the
+        // pixels are bit-exact (floor exceeded, not met).
+        let image = gradient_rgb_image();
+        let encoded = encode_webp(&image, false).expect("webp encode");
+        assert_eq!(
+            encoded.report.settings,
+            EncodeSettings::WebpLossy { quality: 90 }
+        );
+        assert!(!encoded.report.source_lossless);
+        assert!(encoded.report.actual_lossless);
+        assert_eq!(&encoded.bytes[12..16], b"VP8L");
+        let decoded = crate::intake::decode_image(&encoded.bytes, MediaKind::WebP)
+            .expect("decode back")
+            .image;
+        assert_eq!(decoded.to_rgba8(), image.to_rgba8());
+    }
+
+    #[test]
+    fn webp_rgba_alpha_round_trips_exact() {
+        let image = DynamicImage::ImageRgba8(ImageBuffer::from_fn(16, 16, |x, y| {
+            image::Rgba([(x * 16) as u8, (y * 16) as u8, 128, (x * y % 256) as u8])
+        }));
+        let encoded = encode_webp(&image, true).expect("webp rgba encode");
+        assert_eq!(encoded.report.color, ColorType::Rgba8);
+        let decoded = crate::intake::decode_image(&encoded.bytes, MediaKind::WebP)
+            .expect("decode back")
+            .image;
+        assert_eq!(decoded.to_rgba8(), image.to_rgba8());
+    }
+
+    #[test]
+    fn webp_and_avif_reject_16_bit_and_zero_dims() {
+        let rgb16 = DynamicImage::ImageRgb16(ImageBuffer::from_pixel(
+            4,
+            4,
+            image::Rgb([1000u16, 2000, 3000]),
+        ));
+        assert!(matches!(
+            encode_webp(&rgb16, true),
+            Err(WebpEncodeError::UnsupportedColorType { .. })
+        ));
+        assert!(matches!(
+            encode_avif(&rgb16),
+            Err(AvifEncodeError::UnsupportedColorType { .. })
+        ));
+        let empty = DynamicImage::ImageRgb8(ImageBuffer::new(0, 0));
+        assert!(matches!(
+            encode_webp(&empty, true),
+            Err(WebpEncodeError::InvalidDimensions { .. })
+        ));
+        assert!(matches!(
+            encode_avif(&empty),
+            Err(AvifEncodeError::InvalidDimensions { .. })
+        ));
+    }
+
+    #[cfg(not(feature = "avif"))]
+    #[test]
+    fn avif_encode_fails_closed_without_feature() {
+        let image = gradient_rgb_image();
+        assert!(matches!(
+            encode_avif(&image),
+            Err(AvifEncodeError::FeatureDisabled)
+        ));
+        assert_eq!(
+            encode_policy(MediaKind::Avif, SourceTraits::default()),
+            Err(EncodePolicyError::FeatureDisabled {
+                kind: MediaKind::Avif,
+                feature: "avif",
+            })
+        );
+    }
+
+    #[cfg(feature = "avif")]
+    #[test]
+    fn avif_encode_round_trips_dims_at_policy_settings() {
+        let image = DynamicImage::ImageRgb8(ImageBuffer::from_fn(32, 24, |x, y| {
+            image::Rgb([(x * 8) as u8, (y * 10) as u8, 96])
+        }));
+        let encoded = encode_avif(&image).expect("avif encode");
+        assert_eq!(&encoded.bytes[4..8], b"ftyp");
+        assert_eq!(&encoded.bytes[8..12], b"avif");
+        assert_eq!(
+            encoded.report.settings,
+            EncodeSettings::Avif {
+                quality: 90,
+                speed: 8
+            }
+        );
+        let decoded = crate::intake::decode_image(&encoded.bytes, MediaKind::Avif)
+            .expect("decode back")
+            .image;
+        assert_eq!((decoded.width(), decoded.height()), (32, 24));
+    }
+
+    #[test]
+    fn format_matrix_doc_covers_every_kind() {
+        // P2-062 AC: the format matrix doc exists and names
+        // every sniffed kind + the encode policy per format.
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/format-matrix.md");
+        let doc = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        for needle in [
+            "JPEG", "PNG", "WebP", "TIFF", "AVIF", "MP4", "MKV", "WebM", "q95", "4:4:4",
+            "lossless", "q90", "speed 8", "CRF 16", "PF-4006",
+        ] {
+            assert!(doc.contains(needle), "format matrix missing {needle}");
+        }
     }
 }
