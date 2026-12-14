@@ -438,11 +438,11 @@
   - **AC:**
     - [x] byte-identical ICC
 
-- [ ] **P2-064** — EXIF strip policy
+- [x] **P2-064** — EXIF strip policy
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-063 · **Prio:** P1
   - **Spec:** Default: strip EXIF/XMP (privacy), orientation already applied (E2.1-5); per-job override documented as risky; NFR-43 aligned.
   - **AC:**
-    - [ ] strip default verified
+    - [x] strip default verified
 
 - [ ] **P2-065** — DPI/aspect metadata
   - **Type:** feat · **Area:** engine/encode · **Est:** S · **Deps:** P2-064 · **Prio:** P1

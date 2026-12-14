@@ -55,6 +55,17 @@
 //! enters v1 for a smaller file. [`encode_avif`] exists only
 //! under the `avif` feature; without it, it fails closed.
 //!
+//! P2-064 (ADR-0126) adds the EXIF/XMP strip policy
+//! (NFR-43, ADR-0006): [`MetadataPolicy::Strip`] is the
+//! default — encoders write from pixels, so no EXIF/XMP is
+//! emitted, and the output container is scanned post-encode
+//! to prove it (a leak is PF-4006, bytes never returned).
+//! The per-job override [`MetadataPolicy::KeepExif`] embeds
+//! the source EXIF blob verbatim; it is documented risky
+//! (GPS/camera/software leak, orientation double-rotate —
+//! orientation is already applied into pixels, P2-005) and
+//! XMP is stripped even then (no encoder writes it).
+//!
 //! P2-061 (ADR-0123) adds the PNG lossless path: encode at the
 //! source bit depth, decode the bytes back, and prove the
 //! untouched (unmasked) pixels are bit-exact by hashing the
@@ -101,6 +112,302 @@ fn verify_icc_embedded(bytes: &[u8], kind: MediaKind, icc: Option<&[u8]>) -> Res
         ))
     }
 }
+/// P2-064 (ADR-0126): what happens to source EXIF/XMP on
+/// encode (NFR-43, ADR-0006).
+///
+/// `Strip` is the default and the privacy-safe choice:
+/// orientation was already applied into pixels at intake
+/// (P2-005), so carrying the tag would double-rotate, and
+/// GPS/camera/software fields must not leak into outputs.
+/// `KeepExif` is the per-job override: the source EXIF blob
+/// (raw TIFF payload — the bytes after `Exif\0\0` in a JPEG
+/// APP1, the PNG eXIf / WebP EXIF chunk contents) is embedded
+/// verbatim. RISKY, documented as such: it re-publishes
+/// whatever the source carried (GPS, serials, software) and
+/// an orientation tag in it will double-rotate in EXIF-aware
+/// readers. XMP is stripped under BOTH policies — no encoder
+/// here writes XMP, and the post-encode scan proves absence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MetadataPolicy<'a> {
+    /// Strip EXIF and XMP (default, NFR-43).
+    #[default]
+    Strip,
+    /// Keep the source EXIF blob verbatim (risky override;
+    /// XMP still stripped).
+    KeepExif(&'a [u8]),
+}
+
+impl<'a> MetadataPolicy<'a> {
+    /// True under the strip default.
+    pub fn is_strip(self) -> bool {
+        matches!(self, Self::Strip)
+    }
+
+    /// The EXIF blob to embed, under the override.
+    pub fn exif_blob(self) -> Option<&'a [u8]> {
+        match self {
+            Self::Strip => None,
+            Self::KeepExif(blob) => Some(blob),
+        }
+    }
+
+    /// Refuse an empty override blob before encoding: an
+    /// empty EXIF segment is never a deliberate keep.
+    fn validate(self) -> Result<(), String> {
+        if matches!(self, Self::KeepExif(blob) if blob.is_empty()) {
+            return Err("empty EXIF blob refused under KeepExif".to_string());
+        }
+        Ok(())
+    }
+}
+
+/// EXIF/XMP presence found by scanning an encoded container.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MetadataPresence {
+    /// An EXIF segment/chunk/item is present.
+    pub exif: bool,
+    /// An XMP segment/chunk/item is present.
+    pub xmp: bool,
+}
+
+/// XMP packet header in a JPEG APP1 segment.
+const XMP_JPEG_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+/// XMP keyword in PNG text chunks.
+const XMP_PNG_KEYWORD: &[u8] = b"XML:com.adobe.xmp";
+
+/// Scan an encoded container for EXIF/XMP presence
+/// (P2-064). Structured per format — segment/chunk/box
+/// headers only, never a substring search over pixel data,
+/// so compressed bytes that happen to contain "Exif" do
+/// not false-positive. AVIF is the one heuristic: the
+/// `meta` box (which holds no pixels) is searched for the
+/// `Exif` item type and the XMP mime type. TIFF/video have
+/// no encode path yet and fail closed.
+pub fn scan_metadata_presence(bytes: &[u8], kind: MediaKind) -> Result<MetadataPresence, String> {
+    match kind {
+        MediaKind::Jpeg => scan_jpeg_metadata(bytes),
+        MediaKind::Png => scan_png_metadata(bytes),
+        MediaKind::WebP => scan_webp_metadata(bytes),
+        MediaKind::Avif => scan_avif_metadata(bytes),
+        other => Err(format!("no metadata scan for {other:?} (no encode path)")),
+    }
+}
+
+fn scan_jpeg_metadata(bytes: &[u8]) -> Result<MetadataPresence, String> {
+    if bytes.len() < 2 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return Err("output is not a JPEG (missing SOI)".to_string());
+    }
+    let mut found = MetadataPresence::default();
+    let mut offset = 2usize;
+    loop {
+        if offset >= bytes.len() || bytes[offset] != 0xFF {
+            return Err(format!("truncated JPEG at offset {offset}"));
+        }
+        while offset < bytes.len() && bytes[offset] == 0xFF {
+            offset += 1;
+        }
+        if offset >= bytes.len() {
+            return Err("truncated JPEG marker".to_string());
+        }
+        let marker = bytes[offset];
+        offset += 1;
+        match marker {
+            // SOS: entropy data follows; header scan ends.
+            // EOI: done.
+            0xDA | 0xD9 => break,
+            0x01 | 0xD0..=0xD7 => continue,
+            0x00 => return Err(format!("invalid JPEG marker at offset {offset}")),
+            _ => {}
+        }
+        if offset + 2 > bytes.len() {
+            return Err(format!("truncated JPEG segment at offset {offset}"));
+        }
+        let length = usize::from(u16::from_be_bytes([bytes[offset], bytes[offset + 1]]));
+        if length < 2 || offset + length > bytes.len() {
+            return Err(format!("invalid JPEG segment length {length}"));
+        }
+        let payload = &bytes[offset + 2..offset + length];
+        if marker == 0xE1 {
+            // APP1: EXIF or XMP (or other namespaces we do
+            // not emit and do not flag).
+            if payload.starts_with(b"Exif\0\0") {
+                found.exif = true;
+            } else if payload.starts_with(XMP_JPEG_HEADER) {
+                found.xmp = true;
+            }
+        }
+        offset += length;
+    }
+    Ok(found)
+}
+
+fn scan_png_metadata(bytes: &[u8]) -> Result<MetadataPresence, String> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if !bytes.starts_with(SIGNATURE) {
+        return Err("output is not a PNG (missing signature)".to_string());
+    }
+    let mut found = MetadataPresence::default();
+    let mut offset = SIGNATURE.len();
+    loop {
+        if offset + 8 > bytes.len() {
+            return Err(format!("truncated PNG chunk at offset {offset}"));
+        }
+        let length = u32::from_be_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ]) as usize;
+        let chunk_type = &bytes[offset + 4..offset + 8];
+        let data_start = offset + 8;
+        if data_start + length + 4 > bytes.len() {
+            return Err(format!("truncated PNG chunk at offset {offset}"));
+        }
+        let data = &bytes[data_start..data_start + length];
+        match chunk_type {
+            b"eXIf" => found.exif = true,
+            b"iTXt" | b"tEXt" | b"zTXt" => {
+                let keyword_end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
+                if &data[..keyword_end] == XMP_PNG_KEYWORD {
+                    found.xmp = true;
+                }
+            }
+            b"IEND" => break,
+            _ => {}
+        }
+        offset = data_start + length + 4; // data + CRC
+    }
+    Ok(found)
+}
+
+fn scan_webp_metadata(bytes: &[u8]) -> Result<MetadataPresence, String> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return Err("output is not a WebP (missing RIFF/WEBP)".to_string());
+    }
+    let mut found = MetadataPresence::default();
+    let mut offset = 12usize;
+    while offset + 8 <= bytes.len() {
+        let chunk_type = &bytes[offset..offset + 4];
+        let length = u32::from_le_bytes([
+            bytes[offset + 4],
+            bytes[offset + 5],
+            bytes[offset + 6],
+            bytes[offset + 7],
+        ]) as usize;
+        match chunk_type {
+            b"EXIF" => found.exif = true,
+            b"XMP " => found.xmp = true,
+            _ => {}
+        }
+        // Chunks are padded to even sizes.
+        offset += 8 + length + (length % 2);
+    }
+    Ok(found)
+}
+
+fn scan_avif_metadata(bytes: &[u8]) -> Result<MetadataPresence, String> {
+    let mut found = MetadataPresence::default();
+    let mut offset = 0usize;
+    let mut saw_ftyp = false;
+    while offset + 8 <= bytes.len() {
+        let size32 = u32::from_be_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ]);
+        let box_type = &bytes[offset + 4..offset + 8];
+        let (header, size) = match size32 {
+            1 => {
+                if offset + 16 > bytes.len() {
+                    return Err(format!("truncated AVIF box at offset {offset}"));
+                }
+                let large = u64::from_be_bytes([
+                    bytes[offset + 8],
+                    bytes[offset + 9],
+                    bytes[offset + 10],
+                    bytes[offset + 11],
+                    bytes[offset + 12],
+                    bytes[offset + 13],
+                    bytes[offset + 14],
+                    bytes[offset + 15],
+                ]);
+                (16usize, large as usize)
+            }
+            0 => (8usize, bytes.len() - offset),
+            n => (8usize, n as usize),
+        };
+        if size < header || offset + size > bytes.len() {
+            return Err(format!("invalid AVIF box size {size} at offset {offset}"));
+        }
+        let payload = &bytes[offset + header..offset + size];
+        match box_type {
+            b"ftyp" => saw_ftyp = true,
+            b"meta" => {
+                // meta holds item declarations, no pixels:
+                // the Exif item type and the XMP mime type
+                // appear verbatim when present.
+                if payload.windows(4).any(|w| w == b"Exif") {
+                    found.exif = true;
+                }
+                if payload
+                    .windows(b"application/rdf+xml".len())
+                    .any(|w| w == b"application/rdf+xml")
+                {
+                    found.xmp = true;
+                }
+            }
+            _ => {}
+        }
+        offset += size;
+    }
+    if !saw_ftyp {
+        return Err("output is not an AVIF (missing ftyp)".to_string());
+    }
+    Ok(found)
+}
+
+/// Prove the encoded bytes honour the metadata policy
+/// (P2-064). Strip: no EXIF, no XMP by container scan, and
+/// the intake EXIF parser (P2-003) finds an empty summary —
+/// a parse error means a malformed EXIF segment is present,
+/// which is a leak, not a pass. KeepExif: EXIF present,
+/// XMP still absent. Any violation is PF-4006-class: the
+/// caller maps the detail into its mismatch variant and
+/// never returns the bytes.
+fn verify_metadata_policy(
+    bytes: &[u8],
+    kind: MediaKind,
+    policy: MetadataPolicy<'_>,
+) -> Result<(), String> {
+    let presence = scan_metadata_presence(bytes, kind)?;
+    if presence.xmp {
+        return Err("XMP present in output (stripped under every policy)".to_string());
+    }
+    match policy {
+        MetadataPolicy::Strip => {
+            if presence.exif {
+                return Err("EXIF present in output under strip policy".to_string());
+            }
+            match crate::exif::parse_exif(bytes, kind) {
+                Ok(summary) if summary.is_empty() => Ok(()),
+                Ok(_) => Err("EXIF summary non-empty under strip policy".to_string()),
+                Err(e) => Err(format!("EXIF parse on output failed under strip: {e}")),
+            }
+        }
+        MetadataPolicy::KeepExif(blob) => {
+            if blob.is_empty() {
+                return Err("empty EXIF blob refused under KeepExif".to_string());
+            }
+            if presence.exif {
+                Ok(())
+            } else {
+                Err("EXIF missing in output under KeepExif override".to_string())
+            }
+        }
+    }
+}
+
 use std::io::Cursor;
 
 /// JPEG re-encode quality floor (FR-Q-03). The P2-060 ladder may
@@ -617,6 +924,10 @@ pub struct JpegEncodeReport {
     /// True when the source ICC profile was embedded and
     /// binary-compared post-encode (P2-063, ADR-0125).
     pub icc_embedded: bool,
+    /// True when EXIF/XMP were stripped and the output
+    /// container scan proved it (P2-064, ADR-0126); false
+    /// only under the risky KeepExif override.
+    pub exif_stripped: bool,
 }
 
 impl JpegEncodeReport {
@@ -697,6 +1008,13 @@ pub enum JpegEncodeError {
         /// What disagreed (lengths only, no profile bytes).
         detail: String,
     },
+    /// Output EXIF/XMP presence violates the metadata
+    /// policy (PF-4006): bad bytes are never returned.
+    #[error("JPEG metadata policy mismatch (PF-4006): {detail}")]
+    MetadataMismatch {
+        /// What leaked or went missing (no metadata bytes).
+        detail: String,
+    },
     /// The underlying encoder failed.
     #[error("JPEG encode failed: {0}")]
     Image(#[from] image::ImageError),
@@ -772,8 +1090,22 @@ pub fn encode_jpeg_with_icc(
     source: &[u8],
     icc: Option<&[u8]>,
 ) -> Result<EncodedJpeg, JpegEncodeError> {
+    encode_jpeg_with_metadata(image, source, icc, MetadataPolicy::Strip)
+}
+
+/// [`encode_jpeg_with_icc`] with an explicit EXIF/XMP
+/// policy (P2-064): strip by default, or the risky
+/// KeepExif override embedding the source blob verbatim.
+/// Either way the output container is scanned post-encode;
+/// a policy violation is PF-4006, bytes never returned.
+pub fn encode_jpeg_with_metadata(
+    image: &DynamicImage,
+    source: &[u8],
+    icc: Option<&[u8]>,
+    policy: MetadataPolicy<'_>,
+) -> Result<EncodedJpeg, JpegEncodeError> {
     let estimated = estimate_jpeg_source_quality(source)?.estimated_quality;
-    encode_jpeg_inner(image, Some(estimated), source.len(), icc)
+    encode_jpeg_inner(image, Some(estimated), source.len(), icc, policy)
 }
 
 /// Re-encode `image` as JPEG at the ladder target for an
@@ -783,7 +1115,13 @@ pub fn encode_jpeg_with_estimated_quality(
     estimated_source_q: Option<u8>,
     source_bytes: usize,
 ) -> Result<EncodedJpeg, JpegEncodeError> {
-    encode_jpeg_inner(image, estimated_source_q, source_bytes, None)
+    encode_jpeg_inner(
+        image,
+        estimated_source_q,
+        source_bytes,
+        None,
+        MetadataPolicy::Strip,
+    )
 }
 
 fn encode_jpeg_inner(
@@ -791,7 +1129,11 @@ fn encode_jpeg_inner(
     estimated_source_q: Option<u8>,
     source_bytes: usize,
     icc: Option<&[u8]>,
+    policy: MetadataPolicy<'_>,
 ) -> Result<EncodedJpeg, JpegEncodeError> {
+    policy
+        .validate()
+        .map_err(|detail| JpegEncodeError::MetadataMismatch { detail })?;
     let (width, height) = (image.width(), image.height());
     if width == 0 || height == 0 || width > u32::from(u16::MAX) || height > u32::from(u16::MAX) {
         return Err(JpegEncodeError::InvalidDimensions { width, height });
@@ -807,6 +1149,13 @@ fn encode_jpeg_inner(
                 detail: e.to_string(),
             })?;
     }
+    if let Some(blob) = policy.exif_blob() {
+        encoder.set_exif_metadata(blob.to_vec()).map_err(|e| {
+            JpegEncodeError::MetadataMismatch {
+                detail: e.to_string(),
+            }
+        })?;
+    }
     match image {
         DynamicImage::ImageLuma8(gray) => encoder.encode_image(gray)?,
         DynamicImage::ImageRgb8(rgb) => encoder.encode_image(rgb)?,
@@ -819,6 +1168,8 @@ fn encode_jpeg_inner(
     let bytes = out.into_inner();
     verify_icc_embedded(&bytes, MediaKind::Jpeg, icc)
         .map_err(|detail| JpegEncodeError::IccMismatch { detail })?;
+    verify_metadata_policy(&bytes, MediaKind::Jpeg, policy)
+        .map_err(|detail| JpegEncodeError::MetadataMismatch { detail })?;
     Ok(EncodedJpeg {
         report: JpegEncodeReport {
             estimated_source_q,
@@ -830,6 +1181,7 @@ fn encode_jpeg_inner(
             source_bytes,
             output_bytes: bytes.len(),
             icc_embedded: icc.is_some(),
+            exif_stripped: policy.is_strip(),
         },
         bytes,
     })
@@ -986,6 +1338,10 @@ pub struct PngEncodeReport {
     /// True when the source ICC profile was embedded and
     /// binary-compared post-encode (P2-063, ADR-0125).
     pub icc_embedded: bool,
+    /// True when EXIF/XMP were stripped and proven absent
+    /// post-encode (P2-064, ADR-0126); false only under
+    /// the risky KeepExif override.
+    pub exif_stripped: bool,
 }
 
 impl PngEncodeReport {
@@ -1272,6 +1628,7 @@ pub fn verify_png_lossless(
         unmasked_sha256: expected.sha256,
         output_bytes: bytes.len(),
         icc_embedded: false,
+        exif_stripped: true,
     })
 }
 
@@ -1300,6 +1657,22 @@ pub fn encode_png_with_icc(
     mask: &GrayImage,
     icc: Option<&[u8]>,
 ) -> Result<EncodedPng, PngEncodeError> {
+    encode_png_with_metadata(image, mask, icc, MetadataPolicy::Strip)
+}
+
+/// [`encode_png_with_icc`] with an explicit EXIF/XMP
+/// policy (P2-064): strip by default, or the risky
+/// KeepExif override (eXIf chunk). The output container
+/// is scanned post-encode; a violation is PF-4006.
+pub fn encode_png_with_metadata(
+    image: &DynamicImage,
+    mask: &GrayImage,
+    icc: Option<&[u8]>,
+    policy: MetadataPolicy<'_>,
+) -> Result<EncodedPng, PngEncodeError> {
+    policy
+        .validate()
+        .map_err(|detail| PngEncodeError::RoundtripMismatch { detail })?;
     check_png_image(image, mask)?;
     let mut out = Cursor::new(Vec::new());
     let mut encoder =
@@ -1311,12 +1684,22 @@ pub fn encode_png_with_icc(
             }
         })?;
     }
+    if let Some(blob) = policy.exif_blob() {
+        encoder.set_exif_metadata(blob.to_vec()).map_err(|e| {
+            PngEncodeError::RoundtripMismatch {
+                detail: e.to_string(),
+            }
+        })?;
+    }
     image.write_with_encoder(encoder)?;
     let bytes = out.into_inner();
     verify_icc_embedded(&bytes, MediaKind::Png, icc)
         .map_err(|detail| PngEncodeError::RoundtripMismatch { detail })?;
+    verify_metadata_policy(&bytes, MediaKind::Png, policy)
+        .map_err(|detail| PngEncodeError::RoundtripMismatch { detail })?;
     let mut report = verify_png_lossless(image, &bytes, mask)?;
     report.icc_embedded = icc.is_some();
+    report.exif_stripped = policy.is_strip();
     // Whole-frame proof: an all-unmasked mask hashes every
     // pixel, so this catches encoder corruption inside the
     // fill region too, before the bytes can leave.
@@ -1354,6 +1737,10 @@ pub struct WebpEncodeReport {
     /// True when the source ICC profile was embedded and
     /// binary-compared post-encode (P2-063, ADR-0125).
     pub icc_embedded: bool,
+    /// True when EXIF/XMP were stripped and proven absent
+    /// post-encode (P2-064, ADR-0126); false only under
+    /// the risky KeepExif override.
+    pub exif_stripped: bool,
 }
 
 impl WebpEncodeReport {
@@ -1450,6 +1837,22 @@ pub fn encode_webp_with_icc(
     source_lossless: bool,
     icc: Option<&[u8]>,
 ) -> Result<EncodedWebp, WebpEncodeError> {
+    encode_webp_with_metadata(image, source_lossless, icc, MetadataPolicy::Strip)
+}
+
+/// [`encode_webp_with_icc`] with an explicit EXIF/XMP
+/// policy (P2-064): strip by default, or the risky
+/// KeepExif override (EXIF chunk). The output container
+/// is scanned post-encode; a violation is PF-4006.
+pub fn encode_webp_with_metadata(
+    image: &DynamicImage,
+    source_lossless: bool,
+    icc: Option<&[u8]>,
+    policy: MetadataPolicy<'_>,
+) -> Result<EncodedWebp, WebpEncodeError> {
+    policy
+        .validate()
+        .map_err(|detail| WebpEncodeError::RoundtripMismatch { detail })?;
     let (width, height) = (image.width(), image.height());
     if width == 0 || height == 0 {
         return Err(WebpEncodeError::InvalidDimensions { width, height });
@@ -1476,9 +1879,18 @@ pub fn encode_webp_with_icc(
             }
         })?;
     }
+    if let Some(blob) = policy.exif_blob() {
+        encoder.set_exif_metadata(blob.to_vec()).map_err(|e| {
+            WebpEncodeError::RoundtripMismatch {
+                detail: e.to_string(),
+            }
+        })?;
+    }
     image.write_with_encoder(encoder)?;
     let bytes = out.into_inner();
     verify_icc_embedded(&bytes, MediaKind::WebP, icc)
+        .map_err(|detail| WebpEncodeError::RoundtripMismatch { detail })?;
+    verify_metadata_policy(&bytes, MediaKind::WebP, policy)
         .map_err(|detail| WebpEncodeError::RoundtripMismatch { detail })?;
     // Decode-back proof: forced WebP decode (P2-002), same
     // dims, pixels bit-exact in RGBA space (an Rgb8 source
@@ -1512,6 +1924,7 @@ pub fn encode_webp_with_icc(
             color: image.color(),
             output_bytes: bytes.len(),
             icc_embedded: icc.is_some(),
+            exif_stripped: policy.is_strip(),
         },
         bytes,
     })
@@ -1537,6 +1950,10 @@ pub struct AvifEncodeReport {
     /// profile is refused fail-closed, never silently
     /// dropped (P2-063, ADR-0125).
     pub icc_embedded: bool,
+    /// True when EXIF/XMP were stripped and proven absent
+    /// post-encode (P2-064, ADR-0126); false only under
+    /// the risky KeepExif override.
+    pub exif_stripped: bool,
 }
 
 impl AvifEncodeReport {
@@ -1635,6 +2052,22 @@ pub fn encode_avif_with_icc(
     image: &DynamicImage,
     icc: Option<&[u8]>,
 ) -> Result<EncodedAvif, AvifEncodeError> {
+    encode_avif_with_metadata(image, icc, MetadataPolicy::Strip)
+}
+
+/// [`encode_avif_with_icc`] with an explicit EXIF/XMP
+/// policy (P2-064): strip by default; the risky KeepExif
+/// override embeds via ravif's exif item (unlike ICC,
+/// the AVIF encoder supports EXIF). The output container
+/// is scanned post-encode; a violation is PF-4006.
+pub fn encode_avif_with_metadata(
+    image: &DynamicImage,
+    icc: Option<&[u8]>,
+    policy: MetadataPolicy<'_>,
+) -> Result<EncodedAvif, AvifEncodeError> {
+    policy
+        .validate()
+        .map_err(|detail| AvifEncodeError::RoundtripMismatch { detail })?;
     if icc.is_some_and(|p| !p.is_empty()) {
         return Err(AvifEncodeError::IccUnsupported);
     }
@@ -1659,10 +2092,19 @@ pub fn encode_avif_with_icc(
             unreachable!("avif policy returns avif settings");
         };
         let mut out = Cursor::new(Vec::new());
-        image.write_with_encoder(image::codecs::avif::AvifEncoder::new_with_speed_quality(
-            &mut out, speed, quality,
-        ))?;
+        let mut encoder =
+            image::codecs::avif::AvifEncoder::new_with_speed_quality(&mut out, speed, quality);
+        if let Some(blob) = policy.exif_blob() {
+            encoder.set_exif_metadata(blob.to_vec()).map_err(|e| {
+                AvifEncodeError::RoundtripMismatch {
+                    detail: e.to_string(),
+                }
+            })?;
+        }
+        image.write_with_encoder(encoder)?;
         let bytes = out.into_inner();
+        verify_metadata_policy(&bytes, MediaKind::Avif, policy)
+            .map_err(|detail| AvifEncodeError::RoundtripMismatch { detail })?;
         let decoded = crate::intake::decode_image(&bytes, MediaKind::Avif).map_err(|e| {
             AvifEncodeError::RoundtripMismatch {
                 detail: format!("output does not decode as AVIF: {e}"),
@@ -1686,6 +2128,7 @@ pub fn encode_avif_with_icc(
                 color: image.color(),
                 output_bytes: bytes.len(),
                 icc_embedded: false,
+                exif_stripped: policy.is_strip(),
             },
             bytes,
         })
@@ -2695,5 +3138,237 @@ mod tests {
         assert!(verify_icc_embedded(&encoded.bytes, MediaKind::Png, Some(SRGB_ICC)).is_ok());
         assert!(verify_icc_embedded(&encoded.bytes, MediaKind::Png, Some(P3_ICC)).is_err());
         assert!(verify_icc_embedded(&encoded.bytes, MediaKind::Png, None).is_ok());
+    }
+
+    // ---- P2-064 EXIF strip policy (ADR-0126) ----
+
+    /// Minimal TIFF/EXIF payload (orientation 6, make/model/
+    /// software) — the blob form every encoder embeds
+    /// verbatim (the exif.rs test-helper layout).
+    fn exif_blob() -> Vec<u8> {
+        let u16 = |v: u16| v.to_le_bytes();
+        let u32 = |v: u32| v.to_le_bytes();
+        let mut out = Vec::new();
+        out.extend_from_slice(b"II");
+        out.extend_from_slice(&u16(42));
+        out.extend_from_slice(&u32(8));
+        let ifd_len = 2 + 4 * 12 + 4;
+        let strings_at = 8 + ifd_len as u32;
+        let make = b"Acme\0";
+        let model = b"X100V\0";
+        let software = b"Detag 1.0\0";
+        out.extend_from_slice(&u16(4));
+        let entry = |tag: u16, typ: u16, count: u32, value: [u8; 4]| {
+            let mut e = Vec::with_capacity(12);
+            e.extend_from_slice(&u16(tag));
+            e.extend_from_slice(&u16(typ));
+            e.extend_from_slice(&u32(count));
+            e.extend_from_slice(&value);
+            e
+        };
+        let mut orient = [0u8; 4];
+        orient[..2].copy_from_slice(&u16(6));
+        out.extend_from_slice(&entry(0x0112, 3, 1, orient));
+        let mut off = strings_at;
+        for (tag, bytes) in [
+            (0x010f_u16, make.as_slice()),
+            (0x0110_u16, model.as_slice()),
+            (0x0131_u16, software.as_slice()),
+        ] {
+            out.extend_from_slice(&entry(tag, 2, bytes.len() as u32, u32(off)));
+            off += bytes.len() as u32;
+        }
+        out.extend_from_slice(&u32(0));
+        out.extend_from_slice(make);
+        out.extend_from_slice(model);
+        out.extend_from_slice(software);
+        out
+    }
+
+    fn assert_stripped(bytes: &[u8], kind: MediaKind) {
+        let presence = scan_metadata_presence(bytes, kind).expect("scan");
+        assert_eq!(presence, MetadataPresence::default(), "{kind:?} presence");
+        assert!(
+            crate::exif::parse_exif(bytes, kind)
+                .expect("parse")
+                .is_empty(),
+            "{kind:?} summary"
+        );
+    }
+
+    #[test]
+    fn exif_strip_is_the_default_policy() {
+        assert_eq!(MetadataPolicy::default(), MetadataPolicy::Strip);
+        assert!(MetadataPolicy::Strip.is_strip());
+        assert_eq!(MetadataPolicy::Strip.exif_blob(), None);
+    }
+
+    #[test]
+    fn exif_stripped_by_default_jpeg_png_webp() {
+        // The AC: strip default verified on every encode
+        // path that exists (TIFF has none yet).
+        let image = gradient_rgb_image();
+        let jpeg = encode_jpeg(&image, JPEG_SRGB_SRC).expect("jpeg");
+        assert!(jpeg.report.exif_stripped);
+        assert_stripped(&jpeg.bytes, MediaKind::Jpeg);
+        let mask = GrayImage::new(image.width(), image.height());
+        let png = encode_png(&image, &mask).expect("png");
+        assert!(png.report.exif_stripped);
+        assert_stripped(&png.bytes, MediaKind::Png);
+        let webp = encode_webp(&image, true).expect("webp");
+        assert!(webp.report.exif_stripped);
+        assert_stripped(&webp.bytes, MediaKind::WebP);
+    }
+
+    #[test]
+    fn exif_keep_override_embeds_blob_jpeg_png_webp() {
+        // The risky per-job override: blob embedded verbatim,
+        // intake parser reads it back, XMP still absent.
+        let image = gradient_rgb_image();
+        let blob = exif_blob();
+        let policy = MetadataPolicy::KeepExif(&blob);
+        let jpeg =
+            encode_jpeg_with_metadata(&image, JPEG_SRGB_SRC, None, policy).expect("jpeg keep");
+        assert!(!jpeg.report.exif_stripped);
+        let mask = GrayImage::new(image.width(), image.height());
+        let png = encode_png_with_metadata(&image, &mask, None, policy).expect("png keep");
+        assert!(!png.report.exif_stripped);
+        let webp = encode_webp_with_metadata(&image, true, None, policy).expect("webp keep");
+        assert!(!webp.report.exif_stripped);
+        for (bytes, kind) in [
+            (jpeg.bytes.as_slice(), MediaKind::Jpeg),
+            (png.bytes.as_slice(), MediaKind::Png),
+            (webp.bytes.as_slice(), MediaKind::WebP),
+        ] {
+            let presence = scan_metadata_presence(bytes, kind).expect("scan");
+            assert!(presence.exif && !presence.xmp, "{kind:?} {presence:?}");
+            let summary = crate::exif::parse_exif(bytes, kind).expect("parse");
+            assert_eq!(summary.orientation, Some(6), "{kind:?}");
+            assert_eq!(summary.make.as_deref(), Some("Acme"), "{kind:?}");
+            assert_eq!(summary.model.as_deref(), Some("X100V"), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn exif_empty_blob_refused_everywhere() {
+        let image = gradient_rgb_image();
+        let mask = GrayImage::new(image.width(), image.height());
+        let policy = MetadataPolicy::KeepExif(&[]);
+        assert!(encode_jpeg_with_metadata(&image, JPEG_SRGB_SRC, None, policy).is_err());
+        assert!(encode_png_with_metadata(&image, &mask, None, policy).is_err());
+        assert!(encode_webp_with_metadata(&image, true, None, policy).is_err());
+        assert!(encode_avif_with_metadata(&image, None, policy).is_err());
+    }
+
+    #[test]
+    fn xmp_scanner_detects_and_strip_verify_rejects() {
+        // Crafted containers carrying XMP: the scanner must
+        // flag each, and the strip verify must reject them
+        // (XMP is stripped under every policy).
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
+        let mut seg = XMP_JPEG_HEADER.to_vec();
+        seg.extend_from_slice(b"<x:xmpmeta/>");
+        jpeg.extend_from_slice(&((seg.len() + 2) as u16).to_be_bytes());
+        jpeg.extend_from_slice(&seg);
+        jpeg.extend_from_slice(&[0xff, 0xd9]);
+        assert!(
+            scan_metadata_presence(&jpeg, MediaKind::Jpeg)
+                .expect("scan")
+                .xmp
+        );
+        assert!(verify_metadata_policy(&jpeg, MediaKind::Jpeg, MetadataPolicy::Strip).is_err());
+
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let chunk = |typ: &[u8; 4], data: &[u8]| {
+            let mut c = Vec::new();
+            c.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            c.extend_from_slice(typ);
+            c.extend_from_slice(data);
+            c.extend_from_slice(&[0, 0, 0, 0]);
+            c
+        };
+        let mut itxt = XMP_PNG_KEYWORD.to_vec();
+        itxt.extend_from_slice(b"\0\0\0\0\0<x:xmpmeta/>");
+        png.extend_from_slice(&chunk(b"IHDR", &[0u8; 13]));
+        png.extend_from_slice(&chunk(b"iTXt", &itxt));
+        png.extend_from_slice(&chunk(b"IEND", &[]));
+        assert!(
+            scan_metadata_presence(&png, MediaKind::Png)
+                .expect("scan")
+                .xmp
+        );
+        assert!(verify_metadata_policy(&png, MediaKind::Png, MetadataPolicy::Strip).is_err());
+
+        let mut webp = b"RIFF".to_vec();
+        webp.extend_from_slice(&0u32.to_le_bytes());
+        webp.extend_from_slice(b"WEBP");
+        webp.extend_from_slice(b"XMP ");
+        webp.extend_from_slice(&4u32.to_le_bytes());
+        webp.extend_from_slice(b"<x/>");
+        assert!(
+            scan_metadata_presence(&webp, MediaKind::WebP)
+                .expect("scan")
+                .xmp
+        );
+        assert!(verify_metadata_policy(&webp, MediaKind::WebP, MetadataPolicy::Strip).is_err());
+    }
+
+    #[test]
+    fn scanner_ignores_metadata_words_in_other_segments() {
+        // Structured scan, not substring: "Exif" inside a
+        // JPEG COM segment or a PNG tEXt chunk is not EXIF.
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xfe];
+        let com = b"Exif\0\0 not really";
+        jpeg.extend_from_slice(&((com.len() + 2) as u16).to_be_bytes());
+        jpeg.extend_from_slice(com);
+        jpeg.extend_from_slice(&[0xff, 0xd9]);
+        assert_eq!(
+            scan_metadata_presence(&jpeg, MediaKind::Jpeg).expect("scan"),
+            MetadataPresence::default()
+        );
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let chunk = |typ: &[u8; 4], data: &[u8]| {
+            let mut c = Vec::new();
+            c.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            c.extend_from_slice(typ);
+            c.extend_from_slice(data);
+            c.extend_from_slice(&[0, 0, 0, 0]);
+            c
+        };
+        png.extend_from_slice(&chunk(b"IHDR", &[0u8; 13]));
+        png.extend_from_slice(&chunk(b"tEXt", b"Comment\0Exif XML:com.adobe.xmp"));
+        png.extend_from_slice(&chunk(b"IEND", &[]));
+        assert_eq!(
+            scan_metadata_presence(&png, MediaKind::Png).expect("scan"),
+            MetadataPresence::default()
+        );
+    }
+
+    #[cfg(not(feature = "avif"))]
+    #[test]
+    fn exif_avif_keep_fails_closed_without_feature() {
+        // Never silently stripped: without the feature the
+        // override cannot be honoured, so it errors.
+        let image = gradient_rgb_image();
+        let blob = exif_blob();
+        assert!(matches!(
+            encode_avif_with_metadata(&image, None, MetadataPolicy::KeepExif(&blob)),
+            Err(AvifEncodeError::FeatureDisabled)
+        ));
+    }
+
+    #[cfg(feature = "avif")]
+    #[test]
+    fn exif_avif_strip_and_keep() {
+        let image = gradient_rgb_image();
+        let stripped = encode_avif(&image).expect("avif strip");
+        assert!(stripped.report.exif_stripped);
+        assert_stripped(&stripped.bytes, MediaKind::Avif);
+        let blob = exif_blob();
+        let kept = encode_avif_with_metadata(&image, None, MetadataPolicy::KeepExif(&blob))
+            .expect("avif keep");
+        assert!(!kept.report.exif_stripped);
+        let presence = scan_metadata_presence(&kept.bytes, MediaKind::Avif).expect("scan");
+        assert!(presence.exif && !presence.xmp, "{presence:?}");
     }
 }
