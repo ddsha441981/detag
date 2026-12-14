@@ -45,6 +45,11 @@
 //! settings in a report struct for the quality report. ICC,
 //! EXIF and DPI preservation are P2-063..P2-065, not this path.
 //!
+//! P2-066 (ADR-0128) adds output naming/keys: ADR-0011
+//! storage keys (no PII, validated segments), content-type
+//! from the sniffed kind, and a download filename mirroring
+//! the input stem + suffix.
+//!
 //! P2-062 (ADR-0124) adds the WebP/AVIF paths and the format
 //! matrix doc (`docs/format-matrix.md`). The `image` crate's
 //! WebP encoder is lossless-only (VP8L; lossy needs libwebp),
@@ -2389,6 +2394,206 @@ pub fn encode_avif_with_metadata(
     }
 }
 
+/// P2-066 (ADR-0128): output naming + storage keys.
+///
+/// Storage keys follow ADR-0011 exactly:
+/// `{env}/{yyyy-mm}/{job_id}/{artifact_type}.{ext}` — no PII
+/// (no email/username/filename) ever enters a key, so a leaked
+/// URL leaks nothing about the user. The builder validates
+/// every segment and fails closed: env is the PF_ENVIRONMENT
+/// allowlist (dev|stage|prod), job_id must be UUID-shaped, and
+/// the type/ext come from the closed tables below — there is
+/// no free-form segment a caller could smuggle PII through.
+///
+/// The download filename is the opposite surface: it mirrors
+/// the input stem + suffix for the user, so it is sanitized
+/// (directories stripped, unsafe chars replaced, length
+/// capped) and its extension is the canonical output
+/// extension, never the claimed input one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArtifactType {
+    Output,
+    Mask,
+    PreviewBefore,
+    PreviewAfter,
+    Report,
+    BatchZip,
+}
+
+impl ArtifactType {
+    /// The `artifacts.type` DB value (migration CHECK list).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Output => "output",
+            Self::Mask => "mask",
+            Self::PreviewBefore => "preview_before",
+            Self::PreviewAfter => "preview_after",
+            Self::Report => "report",
+            Self::BatchZip => "batch_zip",
+        }
+    }
+
+    /// Canonical extension. Output/previews carry the media
+    /// kind's extension (format preserved, FR-D-07); mask is
+    /// always PNG (detect-only artifacts are mask.png), the
+    /// report is JSON, the batch archive is ZIP. `kind` is
+    /// required exactly for the media-carrying types.
+    pub fn extension(self, kind: Option<MediaKind>) -> Result<&'static str, String> {
+        match self {
+            Self::Output | Self::PreviewBefore | Self::PreviewAfter => kind
+                .map(MediaKind::extension)
+                .ok_or_else(|| format!("{} artifact needs a media kind", self.as_str())),
+            Self::Mask => Ok("png"),
+            Self::Report => Ok("json"),
+            Self::BatchZip => Ok("zip"),
+        }
+    }
+
+    /// Content-Type to store/serve with the object — set from
+    /// the sniffed kind, never from a client-claimed type.
+    pub fn content_type(self, kind: Option<MediaKind>) -> Result<&'static str, String> {
+        match self {
+            Self::Output | Self::PreviewBefore | Self::PreviewAfter => kind
+                .map(MediaKind::mime)
+                .ok_or_else(|| format!("{} artifact needs a media kind", self.as_str())),
+            Self::Mask => Ok("image/png"),
+            Self::Report => Ok("application/json"),
+            Self::BatchZip => Ok("application/zip"),
+        }
+    }
+
+    /// Filename suffix after the input stem: the output is
+    /// `{stem}-detag.{ext}`; side artifacts name themselves.
+    fn filename_suffix(self) -> &'static str {
+        match self {
+            Self::Output => "detag",
+            Self::Mask => "mask",
+            Self::PreviewBefore => "preview-before",
+            Self::PreviewAfter => "preview-after",
+            Self::Report => "report",
+            Self::BatchZip => "batch",
+        }
+    }
+}
+
+/// Everything the caller needs to insert the artifact row and
+/// PUT the object: ADR-0011 key, download filename, and the
+/// Content-Type. Bytes/sha256/expires_at stay the caller's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactNaming {
+    pub artifact_type: ArtifactType,
+    pub storage_key: String,
+    pub filename: String,
+    pub content_type: &'static str,
+}
+
+fn valid_job_id(job_id: &str) -> bool {
+    // UUID-shaped only: 8-4-4-4-12 hex. Anything else (an
+    // email, a username, a path) is refused — ADR-0011.
+    let parts: Vec<&str> = job_id.split('-').collect();
+    parts.len() == 5
+        && [8usize, 4, 4, 4, 12]
+            .iter()
+            .zip(&parts)
+            .all(|(len, part)| part.len() == *len && part.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// ADR-0011 storage key for one artifact. Fails closed on any
+/// segment outside its allowlist.
+pub fn artifact_storage_key(
+    env: &str,
+    year: u16,
+    month: u8,
+    job_id: &str,
+    artifact_type: ArtifactType,
+    kind: Option<MediaKind>,
+) -> Result<String, String> {
+    if !matches!(env, "dev" | "stage" | "prod") {
+        return Err(format!("env {env:?} not in dev|stage|prod"));
+    }
+    if !(2020..=2100).contains(&year) || !(1..=12).contains(&month) {
+        return Err(format!("bad yyyy-mm {year}-{month:02}"));
+    }
+    if !valid_job_id(job_id) {
+        return Err("job_id is not UUID-shaped (ADR-0011: no PII in keys)".to_string());
+    }
+    let ext = artifact_type.extension(kind)?;
+    Ok(format!(
+        "{env}/{year}-{month:02}/{job_id}/{}.{ext}",
+        artifact_type.as_str()
+    ))
+}
+
+/// Sanitized input stem: directories stripped (both
+/// separators), final extension dropped, only
+/// `[A-Za-z0-9._-]` kept (everything else becomes `-`),
+/// runs of `-`/`.` collapsed at the edges, capped at 100
+/// chars. Empty after sanitizing becomes `output`. The
+/// result is safe in a Content-Disposition filename (no
+/// quotes, no CR/LF, no path separators).
+fn sanitized_stem(input_filename: &str) -> String {
+    let base = input_filename
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(input_filename);
+    let stem = match base.rsplit_once('.') {
+        Some((stem, _ext)) => stem,
+        _ => base,
+    };
+    let mut out = String::with_capacity(stem.len());
+    for c in stem.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+            out.push(c);
+        } else {
+            out.push('-');
+        }
+    }
+    let out = out.trim_matches(['.', '-', '_']).to_string();
+    let out: String = out.chars().take(100).collect();
+    let out = out.trim_end_matches(['.', '-', '_']).to_string();
+    if out.is_empty() {
+        "output".to_string()
+    } else {
+        out
+    }
+}
+
+/// Download filename mirroring the input stem + suffix, with
+/// the canonical output extension (a `.jpeg` input downloads
+/// as `.jpg`; a misnamed input cannot smuggle its claimed
+/// extension onto the output).
+pub fn artifact_filename(
+    input_filename: &str,
+    artifact_type: ArtifactType,
+    kind: Option<MediaKind>,
+) -> Result<String, String> {
+    let ext = artifact_type.extension(kind)?;
+    Ok(format!(
+        "{}-{}.{ext}",
+        sanitized_stem(input_filename),
+        artifact_type.filename_suffix()
+    ))
+}
+
+/// Key + filename + content-type in one call, so the three
+/// can never disagree about type/kind.
+pub fn artifact_naming(
+    env: &str,
+    year: u16,
+    month: u8,
+    job_id: &str,
+    input_filename: &str,
+    artifact_type: ArtifactType,
+    kind: Option<MediaKind>,
+) -> Result<ArtifactNaming, String> {
+    Ok(ArtifactNaming {
+        artifact_type,
+        storage_key: artifact_storage_key(env, year, month, job_id, artifact_type, kind)?,
+        filename: artifact_filename(input_filename, artifact_type, kind)?,
+        content_type: artifact_type.content_type(kind)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3726,5 +3931,216 @@ mod tests {
         assert!(Dpi::square(0).is_err());
         assert!(Dpi::new(300, 0).is_err());
         assert!(Dpi::new(0, 300).is_err());
+    }
+
+    const JOB: &str = "019aa1b2-c3d4-7e5f-8000-000000000001";
+
+    #[test]
+    fn naming_storage_key_matches_adr_0011() {
+        // {env}/{yyyy-mm}/{job_id}/{artifact_type}.{ext}
+        assert_eq!(
+            artifact_storage_key(
+                "prod",
+                2026,
+                12,
+                JOB,
+                ArtifactType::Output,
+                Some(MediaKind::Jpeg)
+            )
+            .unwrap(),
+            format!("prod/2026-12/{JOB}/output.jpg")
+        );
+        assert_eq!(
+            artifact_storage_key("dev", 2026, 1, JOB, ArtifactType::Mask, None).unwrap(),
+            format!("dev/2026-01/{JOB}/mask.png")
+        );
+        assert_eq!(
+            artifact_storage_key("stage", 2026, 12, JOB, ArtifactType::Report, None).unwrap(),
+            format!("stage/2026-12/{JOB}/report.json")
+        );
+        assert_eq!(
+            artifact_storage_key("prod", 2026, 12, JOB, ArtifactType::BatchZip, None).unwrap(),
+            format!("prod/2026-12/{JOB}/batch_zip.zip")
+        );
+        assert_eq!(
+            artifact_storage_key(
+                "prod",
+                2026,
+                12,
+                JOB,
+                ArtifactType::PreviewAfter,
+                Some(MediaKind::WebP)
+            )
+            .unwrap(),
+            format!("prod/2026-12/{JOB}/preview_after.webp")
+        );
+    }
+
+    #[test]
+    fn naming_key_refuses_pii_and_bad_segments() {
+        // No PII in keys (ADR-0011): emails/usernames/paths as
+        // job_id, free-form env, bad dates all fail closed.
+        for bad_job in [
+            "user@example.com",
+            "alice",
+            "../etc",
+            "",
+            "019aa1b2c3d47e5f8000000000000001",
+        ] {
+            assert!(
+                artifact_storage_key(
+                    "prod",
+                    2026,
+                    12,
+                    bad_job,
+                    ArtifactType::Output,
+                    Some(MediaKind::Png)
+                )
+                .is_err(),
+                "job {bad_job:?}"
+            );
+        }
+        for bad_env in ["production", "PROD", "prod/../x", ""] {
+            assert!(
+                artifact_storage_key(
+                    bad_env,
+                    2026,
+                    12,
+                    JOB,
+                    ArtifactType::Output,
+                    Some(MediaKind::Png)
+                )
+                .is_err(),
+                "env {bad_env:?}"
+            );
+        }
+        assert!(artifact_storage_key("prod", 2026, 0, JOB, ArtifactType::Mask, None).is_err());
+        assert!(artifact_storage_key("prod", 2026, 13, JOB, ArtifactType::Mask, None).is_err());
+        assert!(artifact_storage_key("prod", 2019, 12, JOB, ArtifactType::Mask, None).is_err());
+        // Media-carrying types require the sniffed kind.
+        assert!(artifact_storage_key("prod", 2026, 12, JOB, ArtifactType::Output, None).is_err());
+        assert!(ArtifactType::PreviewBefore.content_type(None).is_err());
+    }
+
+    #[test]
+    fn naming_content_type_from_sniffed_kind() {
+        for kind in ALL_KINDS {
+            assert_eq!(
+                ArtifactType::Output.content_type(Some(kind)).unwrap(),
+                kind.mime()
+            );
+            assert_eq!(
+                ArtifactType::Output.extension(Some(kind)).unwrap(),
+                kind.extension()
+            );
+        }
+        assert_eq!(ArtifactType::Mask.content_type(None).unwrap(), "image/png");
+        assert_eq!(
+            ArtifactType::Report.content_type(None).unwrap(),
+            "application/json"
+        );
+        assert_eq!(
+            ArtifactType::BatchZip.content_type(None).unwrap(),
+            "application/zip"
+        );
+    }
+
+    #[test]
+    fn naming_filename_mirrors_stem_plus_suffix() {
+        assert_eq!(
+            artifact_filename("photo.jpeg", ArtifactType::Output, Some(MediaKind::Jpeg)).unwrap(),
+            "photo-detag.jpg"
+        );
+        assert_eq!(
+            artifact_filename("my pic (1).PNG", ArtifactType::Output, Some(MediaKind::Png))
+                .unwrap(),
+            "my-pic--1-detag.png"
+        );
+        assert_eq!(
+            artifact_filename(
+                "clip.mp4",
+                ArtifactType::PreviewBefore,
+                Some(MediaKind::Mp4)
+            )
+            .unwrap(),
+            "clip-preview-before.mp4"
+        );
+        assert_eq!(
+            artifact_filename("photo.png", ArtifactType::Mask, None).unwrap(),
+            "photo-mask.png"
+        );
+        assert_eq!(
+            artifact_filename("photo.png", ArtifactType::Report, None).unwrap(),
+            "photo-report.json"
+        );
+    }
+
+    #[test]
+    fn naming_filename_sanitizes_hostile_input() {
+        // Path traversal, quotes/CRLF (Content-Disposition
+        // injection), dotfiles, empty and over-long stems.
+        assert_eq!(
+            artifact_filename(
+                "../../etc/passwd.png",
+                ArtifactType::Output,
+                Some(MediaKind::Png)
+            )
+            .unwrap(),
+            "passwd-detag.png"
+        );
+        assert_eq!(
+            artifact_filename(
+                "C:\\Users\\a\\x.jpg",
+                ArtifactType::Output,
+                Some(MediaKind::Jpeg)
+            )
+            .unwrap(),
+            "x-detag.jpg"
+        );
+        let hostile = artifact_filename(
+            "a\"b\r\nSet-Cookie: x.png",
+            ArtifactType::Output,
+            Some(MediaKind::Png),
+        )
+        .unwrap();
+        assert!(!hostile.contains(['"', '\r', '\n', ':', ' ']), "{hostile}");
+        assert_eq!(
+            artifact_filename(".png", ArtifactType::Output, Some(MediaKind::Png)).unwrap(),
+            "output-detag.png"
+        );
+        assert_eq!(
+            artifact_filename("", ArtifactType::Output, Some(MediaKind::Png)).unwrap(),
+            "output-detag.png"
+        );
+        let long = artifact_filename(
+            &format!("{}.png", "a".repeat(300)),
+            ArtifactType::Output,
+            Some(MediaKind::Png),
+        )
+        .unwrap();
+        assert_eq!(long.len(), 100 + "-detag.png".len());
+        // Misnamed input cannot smuggle its claimed extension.
+        assert_eq!(
+            artifact_filename("evil.exe", ArtifactType::Output, Some(MediaKind::Png)).unwrap(),
+            "evil-detag.png"
+        );
+    }
+
+    #[test]
+    fn naming_bundle_agrees_on_type_and_kind() {
+        let n = artifact_naming(
+            "prod",
+            2026,
+            12,
+            JOB,
+            "holiday.tiff",
+            ArtifactType::Output,
+            Some(MediaKind::Tiff),
+        )
+        .unwrap();
+        assert_eq!(n.artifact_type, ArtifactType::Output);
+        assert_eq!(n.storage_key, format!("prod/2026-12/{JOB}/output.tiff"));
+        assert_eq!(n.filename, "holiday-detag.tiff");
+        assert_eq!(n.content_type, "image/tiff");
     }
 }

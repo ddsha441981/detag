@@ -450,11 +450,11 @@
   - **AC:**
     - [x] DPI preserved
 
-- [ ] **P2-066** — Output naming/keys
+- [x] **P2-066** — Output naming/keys
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-065 · **Prio:** P1
   - **Spec:** Artifact rows + storage keys per ADR-0011; content-type set correctly; filename mirrors input stem + suffix.
   - **AC:**
-    - [ ] keys + naming tested
+    - [x] keys + naming tested
 
 - [ ] **P2-067** — Encode bench
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-066 · **Prio:** P1
