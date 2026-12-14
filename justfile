@@ -146,6 +146,13 @@ bench:
     cargo bench -p detag-engine --bench decode -- --save-baseline main
     python3 scripts/bench_baseline.py
 
+# Bench regression gate only (P2-067): fresh criterion `main`
+# estimates vs the committed baselines, >10% mean regression
+# fails (benchmarks doc rule). Run after a bench run, before
+# bench_baseline.py overwrites the committed numbers.
+bench-check:
+    python3 scripts/bench_regression.py
+
 # Verify gate: fmt + clippy + tests. (Compose smoke is `just smoke`,
 # kept separate: it needs a working docker daemon, which this VM does
 # not have (DOCKER-001); see ADR-0017 in docs/09-STATE/DECISIONS.md.)
