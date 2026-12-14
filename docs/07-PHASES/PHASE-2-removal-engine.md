@@ -456,11 +456,11 @@
   - **AC:**
     - [x] keys + naming tested
 
-- [ ] **P2-067** — Encode bench
+- [x] **P2-067** — Encode bench
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-066 · **Prio:** P1
   - **Spec:** Encode ms + size ratio per format/tier; size-ratio report (no bloat); regression gate.
   - **AC:**
-    - [ ] bench recorded
+    - [x] bench recorded
 
 - [ ] **P2-068** — Encode suite
   - **Type:** test · **Area:** engine/encode · **Est:** M · **Deps:** P2-067 · **Prio:** P1
