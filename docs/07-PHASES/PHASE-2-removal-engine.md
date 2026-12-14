@@ -432,11 +432,11 @@
   - **AC:**
     - [x] policies tested
 
-- [ ] **P2-063** — ICC preservation
+- [x] **P2-063** — ICC preservation
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-062 · **Prio:** P1
   - **Spec:** Embed original ICC blob on encode for all supporting formats; binary compare post-encode.
   - **AC:**
-    - [ ] byte-identical ICC
+    - [x] byte-identical ICC
 
 - [ ] **P2-064** — EXIF strip policy
   - **Type:** feat · **Area:** engine/encode · **Est:** M · **Deps:** P2-063 · **Prio:** P1
