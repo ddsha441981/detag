@@ -74,9 +74,33 @@ use image::{
         png::{CompressionType, FilterType as PngFilterType, PngEncoder},
         webp::WebPEncoder,
     },
-    ColorType, DynamicImage, GrayImage, ImageBuffer, Pixel,
+    ColorType, DynamicImage, GrayImage, ImageBuffer, ImageEncoder, Pixel,
 };
 use sha2::{Digest, Sha256};
+
+/// P2-063 (ADR-0125): prove the embedded ICC blob is
+/// byte-identical to the source profile by extracting it back
+/// out of the encoded bytes (the P2-004 extractor) and binary
+/// comparing. `Ok(())` when no profile was embedded. A
+/// mismatch is PF-4006-class: the caller maps the detail into
+/// its RoundtripMismatch variant and never returns the bytes.
+fn verify_icc_embedded(bytes: &[u8], kind: MediaKind, icc: Option<&[u8]>) -> Result<(), String> {
+    let Some(profile) = icc else { return Ok(()) };
+    if profile.is_empty() {
+        return Err("empty ICC profile refused".to_string());
+    }
+    let back = crate::icc::extract_icc(bytes, kind)
+        .map_err(|e| format!("ICC extract-back failed: {e}"))?;
+    if back.bytes.as_deref() == Some(profile) {
+        Ok(())
+    } else {
+        Err(format!(
+            "embedded ICC {} bytes != source {} bytes (binary compare)",
+            back.len().unwrap_or(0),
+            profile.len()
+        ))
+    }
+}
 use std::io::Cursor;
 
 /// JPEG re-encode quality floor (FR-Q-03). The P2-060 ladder may
@@ -590,6 +614,9 @@ pub struct JpegEncodeReport {
     pub source_bytes: usize,
     /// Output byte length, for the size-ratio record.
     pub output_bytes: usize,
+    /// True when the source ICC profile was embedded and
+    /// binary-compared post-encode (P2-063, ADR-0125).
+    pub icc_embedded: bool,
 }
 
 impl JpegEncodeReport {
@@ -663,6 +690,13 @@ pub enum JpegEncodeError {
         /// Image height.
         height: u32,
     },
+    /// Embedded ICC does not binary-compare with the source
+    /// profile (PF-4006): bad bytes are never returned.
+    #[error("JPEG ICC roundtrip mismatch (PF-4006): {detail}")]
+    IccMismatch {
+        /// What disagreed (lengths only, no profile bytes).
+        detail: String,
+    },
     /// The underlying encoder failed.
     #[error("JPEG encode failed: {0}")]
     Image(#[from] image::ImageError),
@@ -727,8 +761,19 @@ pub fn estimate_jpeg_source_quality(source: &[u8]) -> Result<JpegSourceQuality, 
 /// are identical to the input; chroma is 4:4:4 (every
 /// component sampling factor 1x1).
 pub fn encode_jpeg(image: &DynamicImage, source: &[u8]) -> Result<EncodedJpeg, JpegEncodeError> {
+    encode_jpeg_with_icc(image, source, None)
+}
+
+/// [`encode_jpeg`] embedding the source ICC profile verbatim
+/// (P2-063): APP2 `ICC_PROFILE` chunks, binary-compared
+/// post-encode; mismatch is PF-4006, bytes never returned.
+pub fn encode_jpeg_with_icc(
+    image: &DynamicImage,
+    source: &[u8],
+    icc: Option<&[u8]>,
+) -> Result<EncodedJpeg, JpegEncodeError> {
     let estimated = estimate_jpeg_source_quality(source)?.estimated_quality;
-    encode_jpeg_with_estimated_quality(image, Some(estimated), source.len())
+    encode_jpeg_inner(image, Some(estimated), source.len(), icc)
 }
 
 /// Re-encode `image` as JPEG at the ladder target for an
@@ -738,6 +783,15 @@ pub fn encode_jpeg_with_estimated_quality(
     estimated_source_q: Option<u8>,
     source_bytes: usize,
 ) -> Result<EncodedJpeg, JpegEncodeError> {
+    encode_jpeg_inner(image, estimated_source_q, source_bytes, None)
+}
+
+fn encode_jpeg_inner(
+    image: &DynamicImage,
+    estimated_source_q: Option<u8>,
+    source_bytes: usize,
+    icc: Option<&[u8]>,
+) -> Result<EncodedJpeg, JpegEncodeError> {
     let (width, height) = (image.width(), image.height());
     if width == 0 || height == 0 || width > u32::from(u16::MAX) || height > u32::from(u16::MAX) {
         return Err(JpegEncodeError::InvalidDimensions { width, height });
@@ -746,6 +800,13 @@ pub fn encode_jpeg_with_estimated_quality(
     let settings = EncodeSettings::jpeg(target)?;
     let mut out = Cursor::new(Vec::new());
     let mut encoder = JpegEncoder::new_with_quality(&mut out, target);
+    if let Some(profile) = icc {
+        encoder
+            .set_icc_profile(profile.to_vec())
+            .map_err(|e| JpegEncodeError::IccMismatch {
+                detail: e.to_string(),
+            })?;
+    }
     match image {
         DynamicImage::ImageLuma8(gray) => encoder.encode_image(gray)?,
         DynamicImage::ImageRgb8(rgb) => encoder.encode_image(rgb)?,
@@ -756,6 +817,8 @@ pub fn encode_jpeg_with_estimated_quality(
         }
     }
     let bytes = out.into_inner();
+    verify_icc_embedded(&bytes, MediaKind::Jpeg, icc)
+        .map_err(|detail| JpegEncodeError::IccMismatch { detail })?;
     Ok(EncodedJpeg {
         report: JpegEncodeReport {
             estimated_source_q,
@@ -766,6 +829,7 @@ pub fn encode_jpeg_with_estimated_quality(
             height,
             source_bytes,
             output_bytes: bytes.len(),
+            icc_embedded: icc.is_some(),
         },
         bytes,
     })
@@ -919,6 +983,9 @@ pub struct PngEncodeReport {
     pub unmasked_sha256: String,
     /// Output byte length, for the size-ratio record.
     pub output_bytes: usize,
+    /// True when the source ICC profile was embedded and
+    /// binary-compared post-encode (P2-063, ADR-0125).
+    pub icc_embedded: bool,
 }
 
 impl PngEncodeReport {
@@ -1204,6 +1271,7 @@ pub fn verify_png_lossless(
         masked_pixels: expected.masked_pixels,
         unmasked_sha256: expected.sha256,
         output_bytes: bytes.len(),
+        icc_embedded: false,
     })
 }
 
@@ -1221,15 +1289,34 @@ pub fn verify_png_lossless(
 /// time for size only (the size-ratio bench is P2-067).
 /// ICC/EXIF/DPI embedding is P2-063..P2-065, not this path.
 pub fn encode_png(image: &DynamicImage, mask: &GrayImage) -> Result<EncodedPng, PngEncodeError> {
+    encode_png_with_icc(image, mask, None)
+}
+
+/// [`encode_png`] embedding the source ICC profile verbatim
+/// (P2-063): iCCP chunk, binary-compared post-encode;
+/// mismatch is PF-4006, bytes never returned.
+pub fn encode_png_with_icc(
+    image: &DynamicImage,
+    mask: &GrayImage,
+    icc: Option<&[u8]>,
+) -> Result<EncodedPng, PngEncodeError> {
     check_png_image(image, mask)?;
     let mut out = Cursor::new(Vec::new());
-    image.write_with_encoder(PngEncoder::new_with_quality(
-        &mut out,
-        CompressionType::Best,
-        PngFilterType::Adaptive,
-    ))?;
+    let mut encoder =
+        PngEncoder::new_with_quality(&mut out, CompressionType::Best, PngFilterType::Adaptive);
+    if let Some(profile) = icc {
+        encoder.set_icc_profile(profile.to_vec()).map_err(|e| {
+            PngEncodeError::RoundtripMismatch {
+                detail: e.to_string(),
+            }
+        })?;
+    }
+    image.write_with_encoder(encoder)?;
     let bytes = out.into_inner();
-    let report = verify_png_lossless(image, &bytes, mask)?;
+    verify_icc_embedded(&bytes, MediaKind::Png, icc)
+        .map_err(|detail| PngEncodeError::RoundtripMismatch { detail })?;
+    let mut report = verify_png_lossless(image, &bytes, mask)?;
+    report.icc_embedded = icc.is_some();
     // Whole-frame proof: an all-unmasked mask hashes every
     // pixel, so this catches encoder corruption inside the
     // fill region too, before the bytes can leave.
@@ -1264,6 +1351,9 @@ pub struct WebpEncodeReport {
     pub color: ColorType,
     /// Output byte length, for the size-ratio record.
     pub output_bytes: usize,
+    /// True when the source ICC profile was embedded and
+    /// binary-compared post-encode (P2-063, ADR-0125).
+    pub icc_embedded: bool,
 }
 
 impl WebpEncodeReport {
@@ -1349,6 +1439,17 @@ pub fn encode_webp(
     image: &DynamicImage,
     source_lossless: bool,
 ) -> Result<EncodedWebp, WebpEncodeError> {
+    encode_webp_with_icc(image, source_lossless, None)
+}
+
+/// [`encode_webp`] embedding the source ICC profile
+/// verbatim (P2-063): ICCP chunk (VP8X container),
+/// binary-compared post-encode; mismatch is PF-4006.
+pub fn encode_webp_with_icc(
+    image: &DynamicImage,
+    source_lossless: bool,
+    icc: Option<&[u8]>,
+) -> Result<EncodedWebp, WebpEncodeError> {
     let (width, height) = (image.width(), image.height());
     if width == 0 || height == 0 {
         return Err(WebpEncodeError::InvalidDimensions { width, height });
@@ -1367,8 +1468,18 @@ pub fn encode_webp(
     )?
     .settings;
     let mut out = Cursor::new(Vec::new());
-    image.write_with_encoder(WebPEncoder::new_lossless(&mut out))?;
+    let mut encoder = WebPEncoder::new_lossless(&mut out);
+    if let Some(profile) = icc {
+        encoder.set_icc_profile(profile.to_vec()).map_err(|e| {
+            WebpEncodeError::RoundtripMismatch {
+                detail: e.to_string(),
+            }
+        })?;
+    }
+    image.write_with_encoder(encoder)?;
     let bytes = out.into_inner();
+    verify_icc_embedded(&bytes, MediaKind::WebP, icc)
+        .map_err(|detail| WebpEncodeError::RoundtripMismatch { detail })?;
     // Decode-back proof: forced WebP decode (P2-002), same
     // dims, pixels bit-exact in RGBA space (an Rgb8 source
     // decodes with alpha 255, so the comparison is exact,
@@ -1400,6 +1511,7 @@ pub fn encode_webp(
             height,
             color: image.color(),
             output_bytes: bytes.len(),
+            icc_embedded: icc.is_some(),
         },
         bytes,
     })
@@ -1420,6 +1532,11 @@ pub struct AvifEncodeReport {
     pub color: ColorType,
     /// Output byte length, for the size-ratio record.
     pub output_bytes: usize,
+    /// Always false in v1: the `image` AVIF encoder has no
+    /// ICC embedding (no `set_icc_profile` override), so a
+    /// profile is refused fail-closed, never silently
+    /// dropped (P2-063, ADR-0125).
+    pub icc_embedded: bool,
 }
 
 impl AvifEncodeReport {
@@ -1451,6 +1568,11 @@ pub enum AvifEncodeError {
     /// The `avif` cargo feature is off.
     #[error("AVIF encode needs the 'avif' feature")]
     FeatureDisabled,
+    /// A source ICC profile was supplied but the AVIF
+    /// encoder cannot embed it — refused fail-closed,
+    /// never silently dropped (P2-063, ADR-0125).
+    #[error("AVIF ICC embedding unsupported by encoder; profile refused, not dropped")]
+    IccUnsupported,
     /// The image colour type cannot be AVIF-encoded
     /// without losing data (only Rgb8/Rgba8 accepted).
     #[error("AVIF encode does not accept {color:?} without lossy conversion")]
@@ -1501,6 +1623,21 @@ impl AvifEncodeError {
 /// gate intake puts on AVIF decode (ADR-0071). ICC/EXIF/
 /// DPI embedding is P2-063..P2-065, not this path.
 pub fn encode_avif(image: &DynamicImage) -> Result<EncodedAvif, AvifEncodeError> {
+    encode_avif_with_icc(image, None)
+}
+
+/// [`encode_avif`] with the source ICC profile: the `image`
+/// AVIF encoder cannot embed ICC (no `set_icc_profile`
+/// override in 0.25.10), so a present profile fails closed
+/// with [`AvifEncodeError::IccUnsupported`] instead of being
+/// silently dropped (P2-063, ADR-0125).
+pub fn encode_avif_with_icc(
+    image: &DynamicImage,
+    icc: Option<&[u8]>,
+) -> Result<EncodedAvif, AvifEncodeError> {
+    if icc.is_some_and(|p| !p.is_empty()) {
+        return Err(AvifEncodeError::IccUnsupported);
+    }
     let (width, height) = (image.width(), image.height());
     if width == 0 || height == 0 {
         return Err(AvifEncodeError::InvalidDimensions { width, height });
@@ -1548,6 +1685,7 @@ pub fn encode_avif(image: &DynamicImage) -> Result<EncodedAvif, AvifEncodeError>
                 height,
                 color: image.color(),
                 output_bytes: bytes.len(),
+                icc_embedded: false,
             },
             bytes,
         })
@@ -2486,5 +2624,76 @@ mod tests {
         ] {
             assert!(doc.contains(needle), "format matrix missing {needle}");
         }
+    }
+
+    // ---- P2-063 ICC preservation (ADR-0125) ----
+
+    const SRGB_ICC: &[u8] = include_bytes!("../tests/fixtures/icc/srgb.icc");
+    const P3_ICC: &[u8] = include_bytes!("../tests/fixtures/icc/display-p3.icc");
+    const JPEG_SRGB_SRC: &[u8] = include_bytes!("../tests/fixtures/icc/jpeg-srgb.jpg");
+
+    fn assert_icc_byte_identical(bytes: &[u8], kind: MediaKind, profile: &[u8]) {
+        let back = crate::icc::extract_icc(bytes, kind).expect("extract back");
+        assert_eq!(back.bytes.as_deref(), Some(profile), "{kind:?} ICC");
+    }
+
+    #[test]
+    fn icc_jpeg_embedded_byte_identical() {
+        let image = gradient_rgb_image();
+        let encoded = encode_jpeg_with_icc(&image, JPEG_SRGB_SRC, Some(P3_ICC)).expect("jpeg+icc");
+        assert!(encoded.report.icc_embedded);
+        assert_icc_byte_identical(&encoded.bytes, MediaKind::Jpeg, P3_ICC);
+        let plain = encode_jpeg(&image, JPEG_SRGB_SRC).expect("jpeg plain");
+        assert!(!plain.report.icc_embedded);
+        assert!(!crate::icc::extract_icc(&plain.bytes, MediaKind::Jpeg)
+            .expect("extract")
+            .present());
+    }
+
+    #[test]
+    fn icc_png_embedded_byte_identical() {
+        let image = gradient_rgb_image();
+        let mask = GrayImage::new(image.width(), image.height());
+        let encoded = encode_png_with_icc(&image, &mask, Some(SRGB_ICC)).expect("png+icc");
+        assert!(encoded.report.icc_embedded);
+        assert_icc_byte_identical(&encoded.bytes, MediaKind::Png, SRGB_ICC);
+    }
+
+    #[test]
+    fn icc_webp_embedded_byte_identical() {
+        let image = gradient_rgb_image();
+        let encoded = encode_webp_with_icc(&image, true, Some(SRGB_ICC)).expect("webp+icc");
+        assert!(encoded.report.icc_embedded);
+        assert_icc_byte_identical(&encoded.bytes, MediaKind::WebP, SRGB_ICC);
+    }
+
+    #[test]
+    fn icc_avif_refused_fail_closed_never_dropped() {
+        let image = gradient_rgb_image();
+        assert!(matches!(
+            encode_avif_with_icc(&image, Some(SRGB_ICC)),
+            Err(AvifEncodeError::IccUnsupported)
+        ));
+    }
+
+    #[test]
+    fn icc_empty_profile_refused() {
+        let image = gradient_rgb_image();
+        let mask = GrayImage::new(image.width(), image.height());
+        assert!(encode_png_with_icc(&image, &mask, Some(&[])).is_err());
+        assert!(encode_webp_with_icc(&image, true, Some(&[])).is_err());
+        assert!(encode_jpeg_with_icc(&image, JPEG_SRGB_SRC, Some(&[])).is_err());
+    }
+
+    #[test]
+    fn icc_verify_helper_binary_compare() {
+        // Direct proof of the compare: wrong profile fails,
+        // right profile passes, None always passes.
+        let image = gradient_rgb_image();
+        let mask = GrayImage::new(image.width(), image.height());
+        let encoded = encode_png_with_icc(&image, &mask, Some(SRGB_ICC)).expect("png+icc");
+        assert!(verify_icc_embedded(&encoded.bytes, MediaKind::Png, Some(SRGB_ICC)).is_ok());
+        assert!(verify_icc_embedded(&encoded.bytes, MediaKind::Png, Some(P3_ICC)).is_err());
+        assert!(verify_icc_embedded(&encoded.bytes, MediaKind::Png, None).is_ok());
     }
 }
