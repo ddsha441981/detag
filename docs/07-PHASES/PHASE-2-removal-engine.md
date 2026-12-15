@@ -468,11 +468,11 @@
   - **AC:**
     - [x] suite green
 
-- [ ] **P2-069** — Corrupted-output guard
+- [x] **P2-069** — Corrupted-output guard
   - **Type:** feat · **Area:** engine/encode · **Est:** S · **Deps:** P2-068 · **Prio:** P1
   - **Spec:** Post-encode decode-back before success; mismatch PF-4006 + job fail (no bad file delivery).
   - **AC:**
-    - [ ] corrupt output never delivered
+    - [x] corrupt output never delivered
 
 - [ ] **P2-070** — Format matrix doc
   - **Type:** docs · **Area:** engine/encode · **Est:** S · **Deps:** P2-069 · **Prio:** P1
