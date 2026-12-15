@@ -45,6 +45,15 @@
 //! settings in a report struct for the quality report. ICC,
 //! EXIF and DPI preservation are P2-063..P2-065, not this path.
 //!
+//! P2-069 (ADR-0131) adds the corrupted-output guard:
+//! [`verify_encoded_output`] re-sniffs the finished bytes,
+//! force-decodes them through intake as the intended kind,
+//! and proves the dimensions before any encoder returns
+//! success — a mismatch is PF-4006 and the bad bytes are
+//! never delivered. Every image encoder path runs it last;
+//! the E2.8 facade re-runs it at delivery as defense in
+//! depth (bytes could corrupt between encode and upload).
+//!
 //! P2-066 (ADR-0128) adds output naming/keys: ADR-0011
 //! storage keys (no PII, validated segments), content-type
 //! from the sniffed kind, and a download filename mirroring
@@ -83,7 +92,7 @@
 //! by its feather radius, exactly the band ADR-0082 allows to
 //! change.
 
-use detag_core::media::MediaKind;
+use detag_core::media::{sniff_media, MediaKind, HEAD_SNIFF_LEN, TAIL_SNIFF_LEN};
 use image::{
     codecs::{
         jpeg::{JpegEncoder, PixelDensity, PixelDensityUnit},
@@ -610,6 +619,112 @@ fn verify_dpi(bytes: &[u8], kind: MediaKind, dpi: Option<Dpi>) -> Result<(), Str
     } else {
         Err(format!("output DPI {back:?} != intended {dpi:?}"))
     }
+}
+
+/// P2-069 (ADR-0131): proof that finished output bytes are
+/// deliverable — the guard re-sniffed them as the intended
+/// kind, intake force-decoded them, and the decoded
+/// dimensions matched the reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputGuardReport {
+    /// The kind the bytes sniffed and decoded as.
+    pub kind: MediaKind,
+    /// Decoded width (== reference width).
+    pub width: u32,
+    /// Decoded height (== reference height).
+    pub height: u32,
+    /// Output byte length that was proven.
+    pub output_bytes: usize,
+}
+
+/// Why the corrupted-output guard refused delivery.
+/// Always PF-4006: the pipeline produced bytes it cannot
+/// prove are the intended image, so the job fails and no
+/// file is delivered — never a best-effort download.
+#[derive(Debug, thiserror::Error)]
+pub enum OutputGuardError {
+    /// Sniff, decode-back, or dimension proof failed.
+    #[error("corrupted output guard (PF-4006): {detail}")]
+    Mismatch {
+        /// What disagreed (kinds/dims/errors, no pixel dump).
+        detail: String,
+    },
+}
+
+impl OutputGuardError {
+    /// The PF error code: always PF-4006 (roundtrip
+    /// mismatch, 500 — a pipeline bug, not a user error).
+    pub fn pf_code(&self) -> Option<&'static str> {
+        Some("PF-4006")
+    }
+
+    /// The detail string, for mapping into a per-format
+    /// encoder error's RoundtripMismatch variant.
+    pub fn detail(&self) -> &str {
+        match self {
+            Self::Mismatch { detail } => detail,
+        }
+    }
+}
+
+/// P2-069 (ADR-0131): the corrupted-output guard. Prove
+/// `bytes` are a deliverable `kind` image of exactly
+/// `width`x`height` before success is reported anywhere:
+///
+/// 1. Non-empty bytes and non-zero reference dims.
+/// 2. Re-sniff (head+tail magic, P2-001): the sniffed kind
+///    must equal the intended kind — a format swap or a
+///    truncated container tail fails here.
+/// 3. Force-decode through intake (P2-002) as `kind`:
+///    corrupt/truncated payloads fail, and a kind this
+///    build cannot decode (feature off, video) fails
+///    closed — unprovable bytes are never delivered.
+/// 4. Decoded dims must equal the reference dims.
+///
+/// Pixel fidelity stays with the per-format proofs
+/// (PNG/WebP bit-exact, JPEG quality ladder); this guard
+/// is the format/decode/dims floor every path shares,
+/// including JPEG, which previously returned bytes with
+/// only container scans. Callers map the error to
+/// PF-4006 and fail the job; the bytes are dropped.
+pub fn verify_encoded_output(
+    bytes: &[u8],
+    kind: MediaKind,
+    width: u32,
+    height: u32,
+) -> Result<OutputGuardReport, OutputGuardError> {
+    let mismatch = |detail: String| OutputGuardError::Mismatch { detail };
+    if bytes.is_empty() {
+        return Err(mismatch(format!("empty {kind:?} output")));
+    }
+    if width == 0 || height == 0 {
+        return Err(mismatch(format!(
+            "zero reference dimensions {width}x{height} for {kind:?} output"
+        )));
+    }
+    let head = &bytes[..bytes.len().min(HEAD_SNIFF_LEN)];
+    let tail = &bytes[bytes.len().saturating_sub(TAIL_SNIFF_LEN)..];
+    let sniffed = sniff_media(head, tail, bytes.len() as u64)
+        .map_err(|e| mismatch(format!("output does not sniff as {kind:?}: {e}")))?;
+    if sniffed != kind {
+        return Err(mismatch(format!(
+            "output sniffs as {sniffed:?}, intended {kind:?} (format swap refused)"
+        )));
+    }
+    let decoded = crate::intake::decode_image(bytes, kind)
+        .map_err(|e| mismatch(format!("output does not decode as {kind:?}: {e}")))?;
+    let (dw, dh) = (decoded.width(), decoded.height());
+    if (dw, dh) != (width, height) {
+        return Err(mismatch(format!(
+            "decoded {dw}x{dh} != reference {width}x{height} for {kind:?} output"
+        )));
+    }
+    Ok(OutputGuardReport {
+        kind,
+        width,
+        height,
+        output_bytes: bytes.len(),
+    })
 }
 
 use std::io::Cursor;
@@ -1223,9 +1338,31 @@ pub enum JpegEncodeError {
         /// What leaked or went missing (no metadata bytes).
         detail: String,
     },
+    /// The corrupted-output guard (P2-069) refused the
+    /// finished bytes: sniff/decode-back/dims proof failed
+    /// (PF-4006), bad bytes are never returned.
+    #[error("JPEG roundtrip mismatch (PF-4006): {detail}")]
+    RoundtripMismatch {
+        /// What disagreed (kinds/dims/errors, no pixel dump).
+        detail: String,
+    },
     /// The underlying encoder failed.
     #[error("JPEG encode failed: {0}")]
     Image(#[from] image::ImageError),
+}
+
+impl JpegEncodeError {
+    /// The PF error code this failure maps to, or `None`:
+    /// the round-trip proofs (ICC, metadata, guard) are
+    /// PF-4006, the same shape as the PNG/WebP/AVIF errors.
+    pub fn pf_code(&self) -> Option<&'static str> {
+        match self {
+            Self::IccMismatch { .. }
+            | Self::MetadataMismatch { .. }
+            | Self::RoundtripMismatch { .. } => Some("PF-4006"),
+            _ => None,
+        }
+    }
 }
 
 /// The JPEG quality ladder: never below the FR-Q-03 floor,
@@ -1393,6 +1530,14 @@ fn encode_jpeg_inner(
         .map_err(|detail| JpegEncodeError::MetadataMismatch { detail })?;
     verify_dpi(&bytes, MediaKind::Jpeg, dpi)
         .map_err(|detail| JpegEncodeError::MetadataMismatch { detail })?;
+    // P2-069 guard last: re-sniff + decode-back + dims
+    // before success (JPEG previously had container scans
+    // only). Mismatch is PF-4006, bytes never returned.
+    verify_encoded_output(&bytes, MediaKind::Jpeg, width, height).map_err(|e| {
+        JpegEncodeError::RoundtripMismatch {
+            detail: e.detail().to_string(),
+        }
+    })?;
     Ok(EncodedJpeg {
         report: JpegEncodeReport {
             estimated_source_q,
@@ -1956,6 +2101,12 @@ pub fn encode_png_with_dpi(
     // fill region too, before the bytes can leave.
     let empty_mask = GrayImage::new(image.width(), image.height());
     verify_png_lossless(image, &bytes, &empty_mask)?;
+    // P2-069 guard last: shared sniff/decode/dims floor.
+    verify_encoded_output(&bytes, MediaKind::Png, image.width(), image.height()).map_err(|e| {
+        PngEncodeError::RoundtripMismatch {
+            detail: e.detail().to_string(),
+        }
+    })?;
     Ok(EncodedPng { bytes, report })
 }
 
@@ -2165,6 +2316,12 @@ pub fn encode_webp_with_metadata(
             ),
         });
     }
+    // P2-069 guard last: shared sniff/decode/dims floor.
+    verify_encoded_output(&bytes, MediaKind::WebP, width, height).map_err(|e| {
+        WebpEncodeError::RoundtripMismatch {
+            detail: e.detail().to_string(),
+        }
+    })?;
     Ok(EncodedWebp {
         report: WebpEncodeReport {
             settings,
@@ -2356,21 +2513,14 @@ pub fn encode_avif_with_metadata(
         let bytes = out.into_inner();
         verify_metadata_policy(&bytes, MediaKind::Avif, policy)
             .map_err(|detail| AvifEncodeError::RoundtripMismatch { detail })?;
-        let decoded = crate::intake::decode_image(&bytes, MediaKind::Avif).map_err(|e| {
+        // P2-069 guard: re-sniff + decode-back + dims
+        // (AVIF is lossy, so no pixel-exact proof; the
+        // quality floor is the policy's).
+        verify_encoded_output(&bytes, MediaKind::Avif, width, height).map_err(|e| {
             AvifEncodeError::RoundtripMismatch {
-                detail: format!("output does not decode as AVIF: {e}"),
+                detail: e.detail().to_string(),
             }
         })?;
-        let output = &decoded.image;
-        if (output.width(), output.height()) != (width, height) {
-            return Err(AvifEncodeError::RoundtripMismatch {
-                detail: format!(
-                    "decoded {}x{} != reference {width}x{height}",
-                    output.width(),
-                    output.height()
-                ),
-            });
-        }
         Ok(EncodedAvif {
             report: AvifEncodeReport {
                 settings,
@@ -4142,5 +4292,90 @@ mod tests {
         assert_eq!(n.storage_key, format!("prod/2026-12/{JOB}/output.tiff"));
         assert_eq!(n.filename, "holiday-detag.tiff");
         assert_eq!(n.content_type, "image/tiff");
+    }
+
+    // ---- P2-069 corrupted-output guard (ADR-0131) ----
+
+    fn guard_fixture_bytes() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let image = gradient_rgb_image();
+        let jpeg = encode_jpeg_with_estimated_quality(&image, Some(95), 0)
+            .expect("jpeg encodes")
+            .bytes;
+        let mask = GrayImage::new(image.width(), image.height());
+        let png = encode_png(&image, &mask).expect("png encodes").bytes;
+        let webp = encode_webp(&image, true).expect("webp encodes").bytes;
+        (jpeg, png, webp)
+    }
+
+    #[test]
+    fn guard_accepts_valid_outputs_all_formats() {
+        let (jpeg, png, webp) = guard_fixture_bytes();
+        for (bytes, kind) in [
+            (&jpeg, MediaKind::Jpeg),
+            (&png, MediaKind::Png),
+            (&webp, MediaKind::WebP),
+        ] {
+            let report = verify_encoded_output(bytes, kind, 48, 32)
+                .unwrap_or_else(|e| panic!("valid {kind:?} output refused: {e}"));
+            assert_eq!(report.kind, kind);
+            assert_eq!((report.width, report.height), (48, 32));
+            assert_eq!(report.output_bytes, bytes.len());
+        }
+    }
+
+    #[test]
+    fn guard_rejects_corrupt_and_truncated_outputs() {
+        let (jpeg, png, webp) = guard_fixture_bytes();
+        for (bytes, kind) in [
+            (&jpeg, MediaKind::Jpeg),
+            (&png, MediaKind::Png),
+            (&webp, MediaKind::WebP),
+        ] {
+            // Truncated to a third: container tail gone.
+            let truncated = &bytes[..bytes.len() / 3];
+            let err = verify_encoded_output(truncated, kind, 48, 32)
+                .expect_err("truncated output must never be delivered");
+            assert_eq!(err.pf_code(), Some("PF-4006"), "{kind:?} truncated");
+            // Empty output.
+            let err = verify_encoded_output(&[], kind, 48, 32)
+                .expect_err("empty output must never be delivered");
+            assert_eq!(err.pf_code(), Some("PF-4006"), "{kind:?} empty");
+            // Zero reference dims cannot prove anything.
+            assert!(verify_encoded_output(bytes, kind, 0, 32).is_err());
+        }
+        // Payload corruption with magic intact: flip bytes
+        // through the PNG body so decode/CRC must refuse.
+        let mut corrupt = png.clone();
+        for b in corrupt.iter_mut().skip(64).step_by(7) {
+            *b ^= 0xFF;
+        }
+        assert!(
+            verify_encoded_output(&corrupt, MediaKind::Png, 48, 32).is_err(),
+            "corrupted PNG payload must be refused"
+        );
+    }
+
+    #[test]
+    fn guard_rejects_wrong_kind_and_wrong_dims() {
+        let (jpeg, png, _webp) = guard_fixture_bytes();
+        // Format swap: JPEG bytes claimed as PNG and back.
+        assert!(verify_encoded_output(&jpeg, MediaKind::Png, 48, 32).is_err());
+        assert!(verify_encoded_output(&png, MediaKind::Jpeg, 48, 32).is_err());
+        // Dims mismatch both ways.
+        assert!(verify_encoded_output(&png, MediaKind::Png, 47, 32).is_err());
+        assert!(verify_encoded_output(&png, MediaKind::Png, 48, 33).is_err());
+        assert!(verify_encoded_output(&jpeg, MediaKind::Jpeg, 32, 48).is_err());
+        // Video kinds are not image outputs: fail closed
+        // (Phase 3 owns the video guard).
+        assert!(verify_encoded_output(&png, MediaKind::Mp4, 48, 32).is_err());
+    }
+
+    #[test]
+    fn guard_error_is_pf_4006_with_detail() {
+        let err = verify_encoded_output(b"not an image", MediaKind::Png, 48, 32)
+            .expect_err("garbage refused");
+        assert_eq!(err.pf_code(), Some("PF-4006"));
+        assert!(err.to_string().contains("PF-4006"));
+        assert!(!err.detail().is_empty());
     }
 }
