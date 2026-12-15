@@ -484,11 +484,11 @@
 
 ## E2.7 — Quality metrics (area: engine/metrics)
 
-- [ ] **P2-071** — SSIM implementation
+- [x] **P2-071** — SSIM implementation
   - **Type:** feat · **Area:** engine/metrics · **Est:** M · **Deps:** — · **Prio:** P1
   - **Spec:** Windowed SSIM (11x11 gaussian) on luminance restricted to mask complement; validated against committed reference vectors (4-decimal match).
   - **AC:**
-    - [ ] vector match exact
+    - [x] vector match exact
 
 - [ ] **P2-072** — PSNR implementation
   - **Type:** feat · **Area:** engine/metrics · **Est:** M · **Deps:** P2-071 · **Prio:** P1
