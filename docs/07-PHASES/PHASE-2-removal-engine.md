@@ -474,11 +474,11 @@
   - **AC:**
     - [x] corrupt output never delivered
 
-- [ ] **P2-070** — Format matrix doc
+- [x] **P2-070** — Format matrix doc
   - **Type:** docs · **Area:** engine/encode · **Est:** S · **Deps:** P2-069 · **Prio:** P1
   - **Spec:** Per format: decode, encode, metadata policy, caveats; linked from quality policy.
   - **AC:**
-    - [ ] matrix committed
+    - [x] matrix committed
 
 ---
 

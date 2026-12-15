@@ -24,6 +24,8 @@ This is the most important product requirement. "Quality decrease nahi honi chah
 
 Metric implementation notes: compute SSIM/PSNR between input and output restricted to the mask complement. Reference implementations are validated against known-good vectors in the golden suite (`05-QUALITY/02-quality-benchmarks.md`).
 
+Per-format decode/encode/metadata rules and caveats live in the format matrix (`../format-matrix.md`, P2-070): output format always equals source format, ICC is preserved byte-identical, EXIF/XMP are stripped by default, DPI is preserved where the container carries it, and every encoder path ends with the corrupted-output guard (re-sniff + decode-back + dims, mismatch = PF-4006, corrupt output never delivered).
+
 ## 3. Video gates
 
 | Metric | Floor | Measured on |
