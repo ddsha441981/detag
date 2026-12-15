@@ -36,6 +36,11 @@ pub enum MetricsError {
     /// The mask selects no pixel (no pixel `>= 128`).
     #[error("metric mask selects no pixels")]
     EmptyMask,
+    /// The mask complement selects no pixel (every pixel `>= 128`):
+    /// a complement metric over zero pixels must fail closed, never
+    /// report a vacuous perfect score (P2-071).
+    #[error("metric mask complement selects no pixels")]
+    EmptyComplement,
 }
 
 /// SSIM window side in px (Wang et al. use 11x11; at image edges
@@ -261,6 +266,135 @@ pub fn ssim_masked(a: &GrayImage, b: &GrayImage, mask: &GrayImage) -> Result<f32
     Ok((total / count_masked as f64) as f32)
 }
 
+/// Gaussian sigma of the P2-071 SSIM window (Wang et al. use an
+/// 11x11 gaussian with sigma 1.5).
+pub const SSIM_GAUSSIAN_SIGMA: f64 = 1.5;
+
+/// The normalised 11-tap gaussian kernel (sigma
+/// [`SSIM_GAUSSIAN_SIGMA`]) shared by both axes.
+fn gaussian_kernel() -> [f64; SSIM_WINDOW as usize] {
+    let half = (SSIM_WINDOW / 2) as i32;
+    let mut k = [0.0f64; SSIM_WINDOW as usize];
+    let mut sum = 0.0f64;
+    for (i, tap) in k.iter_mut().enumerate() {
+        let x = (i as i32 - half) as f64;
+        *tap = (-(x * x) / (2.0 * SSIM_GAUSSIAN_SIGMA * SSIM_GAUSSIAN_SIGMA)).exp();
+        sum += *tap;
+    }
+    for tap in k.iter_mut() {
+        *tap /= sum;
+    }
+    k
+}
+
+/// Separable gaussian blur with edge replication (clamped indices;
+/// clamped samples carry their full kernel weight, no
+/// renormalisation). This exact convention is what the committed
+/// reference vectors pin (P2-071, ADR-0133).
+fn gaussian_blur(values: &[f64], w: usize, h: usize, k: &[f64; SSIM_WINDOW as usize]) -> Vec<f64> {
+    let half = (SSIM_WINDOW / 2) as isize;
+    let mut tmp = vec![0.0f64; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = 0.0f64;
+            for (i, weight) in k.iter().enumerate() {
+                let sx = (x as isize + i as isize - half).clamp(0, w as isize - 1) as usize;
+                acc += weight * values[y * w + sx];
+            }
+            tmp[y * w + x] = acc;
+        }
+    }
+    let mut out = vec![0.0f64; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = 0.0f64;
+            for (i, weight) in k.iter().enumerate() {
+                let sy = (y as isize + i as isize - half).clamp(0, h as isize - 1) as usize;
+                acc += weight * tmp[sy * w + x];
+            }
+            out[y * w + x] = acc;
+        }
+    }
+    out
+}
+
+/// The per-pixel gaussian-window SSIM map (P2-071): local
+/// statistics from gaussian-weighted means/variances/covariance,
+/// same C1/C2 stabilisers as [`ssim`].
+fn ssim_gaussian_map(a: &GrayImage, b: &GrayImage) -> Vec<f64> {
+    let (w, h) = (a.width() as usize, a.height() as usize);
+    let n = w * h;
+    let mut x = vec![0.0f64; n];
+    let mut y = vec![0.0f64; n];
+    for (i, px) in a.pixels().enumerate() {
+        x[i] = px[0] as f64;
+    }
+    for (i, px) in b.pixels().enumerate() {
+        y[i] = px[0] as f64;
+    }
+    let x2: Vec<f64> = x.iter().map(|v| v * v).collect();
+    let y2: Vec<f64> = y.iter().map(|v| v * v).collect();
+    let xy: Vec<f64> = x.iter().zip(&y).map(|(p, q)| p * q).collect();
+    let k = gaussian_kernel();
+    let mux = gaussian_blur(&x, w, h, &k);
+    let muy = gaussian_blur(&y, w, h, &k);
+    let ex2 = gaussian_blur(&x2, w, h, &k);
+    let ey2 = gaussian_blur(&y2, w, h, &k);
+    let exy = gaussian_blur(&xy, w, h, &k);
+    (0..n)
+        .map(|i| {
+            let varx = (ex2[i] - mux[i] * mux[i]).max(0.0);
+            let vary = (ey2[i] - muy[i] * muy[i]).max(0.0);
+            let cov = exy[i] - mux[i] * muy[i];
+            let num = (2.0 * mux[i] * muy[i] + SSIM_C1) * (2.0 * cov + SSIM_C2);
+            let den = (mux[i] * mux[i] + muy[i] * muy[i] + SSIM_C1) * (varx + vary + SSIM_C2);
+            num / den
+        })
+        .collect()
+}
+
+/// Mean gaussian-window SSIM of `a` vs `b` (P2-071, FR-D-02):
+/// Wang et al. 11x11 gaussian (sigma 1.5) on luminance, edge
+/// replication. Validated to 4 decimals against the committed
+/// reference vectors (`tests/fixtures/ssim-vectors.json`, generated
+/// by `scripts/gen_ssim_vectors.py`). This is the quality-gate
+/// SSIM; the uniform-window [`ssim`] stays for the inpaint-region
+/// checks that already pin it.
+pub fn ssim_gaussian(a: &GrayImage, b: &GrayImage) -> Result<f32, MetricsError> {
+    check_pair(a, b)?;
+    let map = ssim_gaussian_map(a, b);
+    Ok((map.iter().sum::<f64>() / map.len() as f64) as f32)
+}
+
+/// Gaussian SSIM restricted to the mask complement (P2-071): the
+/// SSIM map averaged over the unmasked pixels only (mask `< 128`),
+/// which is how the quality policy scores the untouched region
+/// (input vs output outside the removed area). Windows near the
+/// mask border still see masked pixels — that bleed is part of the
+/// pinned convention, not an accident. A mask covering every pixel
+/// is [`MetricsError::EmptyComplement`], never a vacuous 1.0.
+pub fn ssim_gaussian_complement(
+    a: &GrayImage,
+    b: &GrayImage,
+    mask: &GrayImage,
+) -> Result<f32, MetricsError> {
+    check_pair(a, b)?;
+    check_mask(a, mask)?;
+    let map = ssim_gaussian_map(a, b);
+    let mut total = 0.0f64;
+    let mut count: u64 = 0;
+    for (i, px) in mask.pixels().enumerate() {
+        if px[0] < MASK_THRESHOLD {
+            total += map[i];
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Err(MetricsError::EmptyComplement);
+    }
+    Ok((total / count as f64) as f32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,5 +529,41 @@ mod tests {
             (-1.0..=1.0).contains(&sab),
             "SSIM must be in [-1, 1], got {sab}"
         );
+    }
+
+    #[test]
+    fn ssim_gaussian_identical_is_one_and_symmetric() {
+        let a = gray_fn(64, 64, |x, y| ((x * 3 + y * 7) % 256) as u8);
+        let s = ssim_gaussian(&a, &a).expect("gaussian ssim");
+        assert!((s - 1.0).abs() < 1e-5, "identical must be 1.0, got {s}");
+        let b = gray_fn(64, 64, |x, y| ((x + y * y) % 256) as u8);
+        let sab = ssim_gaussian(&a, &b).expect("ab");
+        let sba = ssim_gaussian(&b, &a).expect("ba");
+        assert!((sab - sba).abs() < 1e-5, "symmetric: {sab} vs {sba}");
+        assert!((-1.0..=1.0).contains(&sab), "bounded: {sab}");
+    }
+
+    #[test]
+    fn ssim_gaussian_complement_empty_mask_is_whole_and_full_mask_errors() {
+        let a = gray_fn(32, 32, |x, y| ((x + y * 2) % 200) as u8);
+        let mut b = a.clone();
+        b.put_pixel(5, 5, Luma([0]));
+        let empty = gray(32, 32, 0);
+        let whole = ssim_gaussian(&a, &b).expect("whole");
+        let comp = ssim_gaussian_complement(&a, &b, &empty).expect("complement");
+        assert!(
+            (whole - comp).abs() < 1e-5,
+            "empty mask complement = whole: {whole} vs {comp}"
+        );
+        let full = gray(32, 32, 255);
+        assert!(matches!(
+            ssim_gaussian_complement(&a, &b, &full),
+            Err(MetricsError::EmptyComplement)
+        ));
+        let wrong = gray(31, 32, 0);
+        assert!(matches!(
+            ssim_gaussian_complement(&a, &b, &wrong),
+            Err(MetricsError::MaskMismatch(..))
+        ));
     }
 }

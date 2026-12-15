@@ -1,0 +1,76 @@
+{
+  "convention": "11x11 gaussian sigma=1.5 separable, edge-replicate, C1=(0.01*255)^2 C2=(0.03*255)^2, mean of SSIM map (complement: mask<128 pixels only)",
+  "generator": "scripts/gen_ssim_vectors.py (P2-071, ADR-0133)",
+  "cases": [
+    {
+      "name": "identical_gradient",
+      "kind": "full",
+      "width": 64,
+      "height": 64,
+      "expected": 1.0
+    },
+    {
+      "name": "black_vs_white",
+      "kind": "full",
+      "width": 32,
+      "height": 32,
+      "expected": 0.0001
+    },
+    {
+      "name": "gradient_vs_gradient_plus10",
+      "kind": "full",
+      "width": 64,
+      "height": 64,
+      "expected": 0.99201
+    },
+    {
+      "name": "gradient_vs_checker",
+      "kind": "full",
+      "width": 64,
+      "height": 64,
+      "expected": 0.013947
+    },
+    {
+      "name": "noise_vs_noise_shifted",
+      "kind": "full",
+      "width": 64,
+      "height": 64,
+      "expected": -0.008314
+    },
+    {
+      "name": "noise_vs_independent_noise",
+      "kind": "full",
+      "width": 64,
+      "height": 64,
+      "expected": -0.017589
+    },
+    {
+      "name": "sine_vs_sine_phase",
+      "kind": "full",
+      "width": 96,
+      "height": 80,
+      "expected": 0.890114
+    },
+    {
+      "name": "small_16x16_gradient",
+      "kind": "full",
+      "width": 16,
+      "height": 16,
+      "expected": 0.926875
+    },
+    {
+      "name": "complement_damage_inside_mask",
+      "kind": "complement",
+      "width": 64,
+      "height": 64,
+      "expected": 0.932004
+    },
+    {
+      "name": "complement_damage_outside_mask",
+      "kind": "complement",
+      "width": 64,
+      "height": 64,
+      "expected": 0.946475
+    }
+  ]
+}
