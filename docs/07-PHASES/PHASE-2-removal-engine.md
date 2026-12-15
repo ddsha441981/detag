@@ -462,11 +462,11 @@
   - **AC:**
     - [x] bench recorded
 
-- [ ] **P2-068** — Encode suite
+- [x] **P2-068** — Encode suite
   - **Type:** test · **Area:** engine/encode · **Est:** M · **Deps:** P2-067 · **Prio:** P1
   - **Spec:** Roundtrip: format, dims, ICC, DPI; quality settings asserted; decode-back verify (parses + dims match).
   - **AC:**
-    - [ ] suite green
+    - [x] suite green
 
 - [ ] **P2-069** — Corrupted-output guard
   - **Type:** feat · **Area:** engine/encode · **Est:** S · **Deps:** P2-068 · **Prio:** P1
