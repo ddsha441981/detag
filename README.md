@@ -15,13 +15,14 @@ quality gates, observability. Provenance marks (C2PA) are preserved by
 default; stripping them is a gated feature, and invisible-watermark
 (SynthID-class) removal is research-only — see the compliance doc.
 
-## Status (2026-12-13)
+## Status (2026-12-15)
 
-**v0.6.0** released 2026-12-13 (tag `v0.6.0`) — epic E2.5
-(Inpainting) is 14/14 tickets done, COMPLETE, Phase 2 at 58/102,
-274/672 overall (Phase 0: 105/108, Phase 1: 111/111). 1,936 tests green
-(`just verify`), CI pending on the merge push (driver pushes main + tag);
-Commits #110 stays red (historical docs commit, not rewritten).
+**v0.7.0** released 2026-12-15 (tag `v0.7.0`) — epic E2.6
+(Output encode & metadata) is 12/12 tickets done, COMPLETE, Phase 2
+at 70/102, 286/672 overall (Phase 0: 105/108, Phase 1: 111/111).
+2,007 tests green (`just verify`), CI pending on the merge push
+(driver pushes main + tag); Commits #197 stays red (lowercase merge
+subject, historical, not rewritten).
 
 Live now: JWT auth + email verify, API keys (create/rotate/revoke,
 per-key rate limits), roles + permission matrix, plans/quota/feature
@@ -31,8 +32,8 @@ admin usage view + CSV export, reconciliation, abuse spike detection,
 support tooling (user view/lookup, quota grants, refund guidance,
 ticket notes), email preferences + 21-template matrix.
 
-Not built yet: output encode + metadata (Phase 2, E2.6 next —
-current ticket P2-059 Encode policy engine) and the wiring of the
+Not built yet: quality metrics + report (Phase 2, E2.7 next —
+current ticket P2-071 SSIM implementation) and the wiring of the
 engine into jobs — job creation is a 501 stub, so no watermark can be
 removed through the API yet. No console (Phase 4), no video pipeline
 (Phase 3), nothing deployed.
@@ -73,6 +74,15 @@ feature flag (CPU stays default), the INT8 spike (NO-GO — below the
 SSIM floor, FP32 stays), the inpaint golden suite (unmasked PSNR
 >= 38 dB / SSIM >= 0.98), and the inpainting guide — library code so
 far, with no job caller yet (E2.8 facade / Phase 3 wiring).
+
+Live in E2.6: the encode policy engine (output format always equals
+source format), the JPEG path (source-quality estimate, quality
+ladder, 4:4:4), PNG lossless verify, WebP/AVIF policies, ICC
+preservation (byte-identical), EXIF/XMP strip-by-default, DPI/aspect
+preservation, output naming/keys, the encode bench + suite, the
+corrupted-output guard (PF-4006 — corrupt output never delivered),
+and the format matrix doc — library code so far, with no job caller
+yet (E2.8 facade / Phase 3 wiring).
 
 ## Known limitations (measured, 2026-12-07)
 
