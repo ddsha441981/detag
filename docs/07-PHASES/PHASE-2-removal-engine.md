@@ -496,11 +496,11 @@
   - **AC:**
     - [x] vector match exact
 
-- [ ] **P2-073** — Masked metric service
+- [x] **P2-073** — Masked metric service
   - **Type:** feat · **Area:** engine/metrics · **Est:** M · **Deps:** P2-072 · **Prio:** P1
   - **Spec:** Composes input/output/mask into metrics struct; non-finite and empty-mask guards (fully-masked skips pixel metrics with note).
   - **AC:**
-    - [ ] edge cases handled
+    - [x] edge cases handled
 
 - [ ] **P2-074** — LPIPS optional spike
   - **Type:** spike · **Area:** engine/metrics · **Est:** S · **Deps:** P2-073 · **Prio:** P1

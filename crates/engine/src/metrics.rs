@@ -41,6 +41,10 @@ pub enum MetricsError {
     /// report a vacuous perfect score (P2-071).
     #[error("metric mask complement selects no pixels")]
     EmptyComplement,
+    /// A computed metric came out non-finite where only a real
+    /// number (or PSNR `+inf`) is meaningful (P2-073 guard).
+    #[error("metric computation produced a non-finite value")]
+    NonFinite,
 }
 
 /// SSIM window side in px (Wang et al. use 11x11; at image edges
@@ -434,6 +438,91 @@ pub fn ssim_gaussian_complement(
     Ok((total / count as f64) as f32)
 }
 
+/// Why pixel metrics were skipped or read differently than the
+/// plain complement case (P2-073). Serialised into the quality
+/// report by P2-075; the gate (P2-076) decides what each note
+/// means for pass/fail — the service only states the facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetricsNote {
+    /// The mask covers every pixel: there is no untouched region
+    /// to score, so both pixel metrics are `None` — never a
+    /// vacuous perfect score (quality policy §2 measures the
+    /// complement; an empty complement proves nothing).
+    FullyMasked,
+    /// The mask selects nothing: the complement is the whole
+    /// frame, so the metrics read whole-image input vs output.
+    EmptyMask,
+}
+
+/// Masked metric service result (P2-073, FR-D-02): the quality
+/// policy §2 pair — gaussian SSIM + PSNR on the mask complement —
+/// composed from input/output/mask in one call, with the pixel
+/// counts a report needs to interpret them. Field names match the
+/// §5 report schema (`ssim_unmasked`, `psnr_unmasked_db`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MaskedMetrics {
+    /// Gaussian SSIM over unmasked pixels; `None` iff fully masked.
+    pub ssim_unmasked: Option<f32>,
+    /// PSNR dB over unmasked pixels (`+inf` when the complement is
+    /// bit-identical); `None` iff fully masked.
+    pub psnr_unmasked_db: Option<f32>,
+    /// Pixels the mask selects (mask `>= 128`).
+    pub masked_pixels: u64,
+    /// Pixels scored (mask `< 128`).
+    pub unmasked_pixels: u64,
+    /// Edge-case note, if any.
+    pub note: Option<MetricsNote>,
+}
+
+/// Compose input/output/mask into [`MaskedMetrics`] (P2-073).
+///
+/// Guards: dimension mismatches are errors (resolution is never
+/// changed, policy §1.2); a fully-masked frame skips the pixel
+/// metrics with [`MetricsNote::FullyMasked`] instead of erroring,
+/// so a job whose removal legitimately covers the frame still
+/// gets a truthful report; an empty mask scores the whole frame
+/// with [`MetricsNote::EmptyMask`]. Non-finite guard: SSIM must be
+/// finite and PSNR must not be NaN — `+inf` PSNR is the pinned
+/// identical-complement value, anything else non-finite is
+/// [`MetricsError::NonFinite`] rather than a number a gate could
+/// misread.
+pub fn masked_metrics(
+    input: &GrayImage,
+    output: &GrayImage,
+    mask: &GrayImage,
+) -> Result<MaskedMetrics, MetricsError> {
+    check_pair(input, output)?;
+    check_mask(input, mask)?;
+    let masked = mask.pixels().filter(|px| px[0] >= MASK_THRESHOLD).count() as u64;
+    let total = input.width() as u64 * input.height() as u64;
+    let unmasked = total - masked;
+    if unmasked == 0 {
+        return Ok(MaskedMetrics {
+            ssim_unmasked: None,
+            psnr_unmasked_db: None,
+            masked_pixels: masked,
+            unmasked_pixels: 0,
+            note: Some(MetricsNote::FullyMasked),
+        });
+    }
+    let ssim = ssim_gaussian_complement(input, output, mask)?;
+    let psnr = psnr_complement(input, output, mask)?;
+    if !ssim.is_finite() || psnr.is_nan() {
+        return Err(MetricsError::NonFinite);
+    }
+    Ok(MaskedMetrics {
+        ssim_unmasked: Some(ssim),
+        psnr_unmasked_db: Some(psnr),
+        masked_pixels: masked,
+        unmasked_pixels: unmasked,
+        note: if masked == 0 {
+            Some(MetricsNote::EmptyMask)
+        } else {
+            None
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,6 +743,74 @@ mod tests {
         assert!(matches!(
             psnr_complement(&a, &b, &wrong),
             Err(MetricsError::MaskMismatch(..))
+        ));
+    }
+
+    #[test]
+    fn masked_metrics_composes_complement_pair() {
+        let input = gray_fn(32, 32, |x, y| ((x * 3 + y * 7) % 256) as u8);
+        let mut output = input.clone();
+        let mut mask = gray(32, 32, 0);
+        for y in 8..16 {
+            for x in 8..16 {
+                output.put_pixel(x, y, Luma([200]));
+                mask.put_pixel(x, y, Luma([255]));
+            }
+        }
+        let m = masked_metrics(&input, &output, &mask).expect("metrics");
+        assert_eq!(m.masked_pixels, 64);
+        assert_eq!(m.unmasked_pixels, 32 * 32 - 64);
+        assert_eq!(m.note, None);
+        // Complement bit-identical: PSNR +inf; SSIM near 1 (window
+        // bleed at the mask border is the pinned convention).
+        assert_eq!(m.psnr_unmasked_db, Some(f32::INFINITY));
+        let s = m.ssim_unmasked.expect("ssim");
+        assert!(s.is_finite() && s > 0.9, "ssim {s}");
+    }
+
+    #[test]
+    fn masked_metrics_fully_masked_skips_with_note() {
+        let input = gray(16, 16, 100);
+        let output = gray(16, 16, 120);
+        let full = gray(16, 16, 255);
+        let m = masked_metrics(&input, &output, &full).expect("metrics");
+        assert_eq!(m.ssim_unmasked, None);
+        assert_eq!(m.psnr_unmasked_db, None);
+        assert_eq!(m.masked_pixels, 256);
+        assert_eq!(m.unmasked_pixels, 0);
+        assert_eq!(m.note, Some(MetricsNote::FullyMasked));
+    }
+
+    #[test]
+    fn masked_metrics_empty_mask_scores_whole_frame() {
+        let input = gray_fn(32, 32, |x, y| ((x + y * 2) % 200) as u8);
+        let mut output = input.clone();
+        output.put_pixel(5, 5, Luma([0]));
+        let empty = gray(32, 32, 0);
+        let m = masked_metrics(&input, &output, &empty).expect("metrics");
+        assert_eq!(m.note, Some(MetricsNote::EmptyMask));
+        assert_eq!(m.masked_pixels, 0);
+        let whole = psnr(&input, &output).expect("whole psnr");
+        assert_eq!(m.psnr_unmasked_db, Some(whole));
+        assert!(m.ssim_unmasked.expect("ssim").is_finite());
+    }
+
+    #[test]
+    fn masked_metrics_identical_is_perfect_and_mismatch_errors() {
+        let input = gray_fn(32, 32, |x, y| ((x * 5 + y) % 256) as u8);
+        let mask = gray(32, 32, 0);
+        let m = masked_metrics(&input, &input, &mask).expect("metrics");
+        assert_eq!(m.psnr_unmasked_db, Some(f32::INFINITY));
+        assert!((m.ssim_unmasked.expect("ssim") - 1.0).abs() < 1e-5);
+        let wrong = gray(31, 32, 0);
+        assert!(matches!(
+            masked_metrics(&input, &input, &wrong),
+            Err(MetricsError::MaskMismatch(..))
+        ));
+        let small = gray(16, 16, 0);
+        assert!(matches!(
+            masked_metrics(&input, &small, &mask),
+            Err(MetricsError::ShapeMismatch(..))
         ));
     }
 }
