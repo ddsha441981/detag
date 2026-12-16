@@ -67,13 +67,43 @@ fn stdout_lines(child: &mut Child) -> std::sync::mpsc::Receiver<String> {
     rx
 }
 
-/// Read channel lines until one contains `needle` (panics after 10 s).
+/// Spawned-binary boot budget: the worker boots in ~4.5 s idle but
+/// over 30 s under full-verify load on this 1.5-CPU VM (FLAKY-014/015
+/// measurements on the api side); 10 s has <2x margin. 60 s still
+/// fails a binary that never boots, but tolerates a loaded box.
+const BOOT_BUDGET_SECS: u64 = 60;
+
+/// Owns the spawned child: kill-on-drop (incl. panic unwind) so a
+/// test that panics mid-wait never orphans the binary (FLAKY-016).
+struct ChildGuard(Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
+impl std::ops::Deref for ChildGuard {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ChildGuard {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+/// Read channel lines until one contains `needle` (panics after
+/// BOOT_BUDGET_SECS).
 async fn wait_for_log_line(
     rx: &std::sync::mpsc::Receiver<String>,
     needle: &str,
     child: &mut Child,
 ) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(BOOT_BUDGET_SECS);
     loop {
         match rx.try_recv() {
             Ok(line) => {
@@ -89,7 +119,7 @@ async fn wait_for_log_line(
                     panic!("worker exited before logging '{needle}'");
                 }
                 if std::time::Instant::now() > deadline {
-                    panic!("worker did not log '{needle}' within 10 s");
+                    panic!("worker did not log '{needle}' within {BOOT_BUDGET_SECS} s");
                 }
                 sleep(Duration::from_millis(50)).await;
             }
@@ -157,15 +187,17 @@ async fn reconciliation_handler_corrects_drift_and_audits() {
             .expect("HSET the drifted hash");
     }
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_detag-worker"))
-        .env("PF_DATABASE_URL", &ctx.database_url)
-        .env("PF_REDIS_URL", &ctx.redis_url)
-        .env("PF_WORKER_QUEUE_NAMESPACE", &namespace)
-        .env("PF_WORKER_METRICS_PORT", free_port().to_string())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("worker binary spawns");
+    let mut child = ChildGuard(
+        Command::new(env!("CARGO_BIN_EXE_detag-worker"))
+            .env("PF_DATABASE_URL", &ctx.database_url)
+            .env("PF_REDIS_URL", &ctx.redis_url)
+            .env("PF_WORKER_QUEUE_NAMESPACE", &namespace)
+            .env("PF_WORKER_METRICS_PORT", free_port().to_string())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("worker binary spawns"),
+    );
     let rx = stdout_lines(&mut child);
     wait_for_log_line(&rx, "started (queues:", &mut child).await;
     assert!(

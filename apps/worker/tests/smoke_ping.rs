@@ -52,9 +52,39 @@ fn stdout_lines(child: &mut Child) -> Receiver<String> {
     rx
 }
 
-/// Read channel lines until one contains `needle` (panics after 10 s).
+/// Spawned-binary boot budget: the worker/api boot in ~4.5 s idle but
+/// over 30 s under full-verify load on this 1.5-CPU VM (FLAKY-014/015
+/// measurements); 10 s has <2x margin. 60 s still fails a binary
+/// that never boots, but tolerates a loaded box.
+const BOOT_BUDGET_SECS: u64 = 60;
+
+/// Owns the spawned child: kill-on-drop (incl. panic unwind) so a
+/// test that panics mid-wait never orphans the binary (FLAKY-016).
+struct ChildGuard(Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
+impl std::ops::Deref for ChildGuard {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ChildGuard {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+/// Read channel lines until one contains `needle` (panics after
+/// BOOT_BUDGET_SECS).
 async fn wait_for_log_line(rx: &Receiver<String>, needle: &str, child: &mut Child) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(BOOT_BUDGET_SECS);
     loop {
         match rx.try_recv() {
             Ok(line) => {
@@ -70,7 +100,7 @@ async fn wait_for_log_line(rx: &Receiver<String>, needle: &str, child: &mut Chil
                     panic!("worker exited before logging '{needle}'");
                 }
                 if std::time::Instant::now() > deadline {
-                    panic!("worker did not log '{needle}' within 10 s");
+                    panic!("worker did not log '{needle}' within {BOOT_BUDGET_SECS} s");
                 }
                 sleep(Duration::from_millis(50)).await;
             }
@@ -78,9 +108,9 @@ async fn wait_for_log_line(rx: &Receiver<String>, needle: &str, child: &mut Chil
     }
 }
 
-/// Poll /healthz until it answers 200 (panics after 10 s).
+/// Poll /healthz until it answers 200 (panics after BOOT_BUDGET_SECS).
 async fn wait_for_healthz(port: u16) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(BOOT_BUDGET_SECS);
     loop {
         if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)).await {
             let wrote = stream
@@ -97,7 +127,7 @@ async fn wait_for_healthz(port: u16) {
             }
         }
         if std::time::Instant::now() > deadline {
-            panic!("api did not become healthy on port {port} within 10 s");
+            panic!("api did not become healthy on port {port} within {BOOT_BUDGET_SECS} s");
         }
         sleep(Duration::from_millis(100)).await;
     }
@@ -167,27 +197,31 @@ async fn smoke_ping_runs_the_api_redis_worker_loop() {
     let api_metrics_port = free_port();
     let worker_metrics_port = free_port();
 
-    let mut api = Command::new(detag_api_bin())
-        .env("PF_API_PORT", api_port.to_string())
-        .env("PF_METRICS_PORT", api_metrics_port.to_string())
-        .env("PF_DATABASE_URL", database_url())
-        .env("PF_REDIS_URL", redis_url())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn detag-api");
-    let mut worker = Command::new(env!("CARGO_BIN_EXE_detag-worker"))
-        .env("PF_REDIS_URL", redis_url())
-        .env("PF_DATABASE_URL", database_url())
-        .env("PF_WORKER_QUEUE_NAMESPACE", &namespace)
-        .env("PF_WORKER_METRICS_PORT", worker_metrics_port.to_string())
-        .env("PF_WORKER_CONCURRENCY", "1")
-        .env("PF_WORKER_HEARTBEAT_INTERVAL_SECS", "1")
-        .env("PF_WORKER_DRAIN_TIMEOUT_SECS", "10")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn detag-worker");
+    let mut api = ChildGuard(
+        Command::new(detag_api_bin())
+            .env("PF_API_PORT", api_port.to_string())
+            .env("PF_METRICS_PORT", api_metrics_port.to_string())
+            .env("PF_DATABASE_URL", database_url())
+            .env("PF_REDIS_URL", redis_url())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn detag-api"),
+    );
+    let mut worker = ChildGuard(
+        Command::new(env!("CARGO_BIN_EXE_detag-worker"))
+            .env("PF_REDIS_URL", redis_url())
+            .env("PF_DATABASE_URL", database_url())
+            .env("PF_WORKER_QUEUE_NAMESPACE", &namespace)
+            .env("PF_WORKER_METRICS_PORT", worker_metrics_port.to_string())
+            .env("PF_WORKER_CONCURRENCY", "1")
+            .env("PF_WORKER_HEARTBEAT_INTERVAL_SECS", "1")
+            .env("PF_WORKER_DRAIN_TIMEOUT_SECS", "10")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn detag-worker"),
+    );
     let rx = stdout_lines(&mut worker);
 
     wait_for_healthz(api_port).await;

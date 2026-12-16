@@ -50,10 +50,40 @@ fn stdout_lines(child: &mut Child) -> Receiver<String> {
     rx
 }
 
-/// Read channel lines until one contains `needle` (panics after 10 s);
-/// returns the matched line.
+/// Spawned-binary boot budget: the worker boots in ~4.5 s idle but
+/// over 30 s under full-verify load on this 1.5-CPU VM (FLAKY-014/015
+/// measurements on the api side); 10 s has <2x margin. 60 s still
+/// fails a binary that never boots, but tolerates a loaded box.
+const BOOT_BUDGET_SECS: u64 = 60;
+
+/// Owns the spawned child: kill-on-drop (incl. panic unwind) so a
+/// test that panics mid-wait never orphans the binary (FLAKY-016 —
+/// attempt 6 left two workers running after the boot-wait panic).
+struct ChildGuard(Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
+impl std::ops::Deref for ChildGuard {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ChildGuard {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+/// Read channel lines until one contains `needle` (panics after
+/// BOOT_BUDGET_SECS); returns the matched line.
 async fn wait_for_log_line(rx: &Receiver<String>, needle: &str, child: &mut Child) -> String {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(BOOT_BUDGET_SECS);
     loop {
         match rx.try_recv() {
             Ok(line) => {
@@ -69,7 +99,7 @@ async fn wait_for_log_line(rx: &Receiver<String>, needle: &str, child: &mut Chil
                     panic!("worker exited before logging '{needle}'");
                 }
                 if std::time::Instant::now() > deadline {
-                    panic!("worker did not log '{needle}' within 10 s");
+                    panic!("worker did not log '{needle}' within {BOOT_BUDGET_SECS} s");
                 }
                 sleep(Duration::from_millis(50)).await;
             }
@@ -177,22 +207,24 @@ fn database_url() -> String {
         .unwrap_or_else(|_| "postgres://pf:pf@localhost:5432/pf".to_string())
 }
 
-fn spawn_worker(namespace: &str, metrics_port: u16, drain_timeout_secs: u64) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_detag-worker"))
-        .env("PF_REDIS_URL", redis_url())
-        .env("PF_DATABASE_URL", database_url())
-        .env("PF_WORKER_QUEUE_NAMESPACE", namespace)
-        .env("PF_WORKER_METRICS_PORT", metrics_port.to_string())
-        .env(
-            "PF_WORKER_DRAIN_TIMEOUT_SECS",
-            drain_timeout_secs.to_string(),
-        )
-        .env("PF_WORKER_CONCURRENCY", "1")
-        .env("PF_WORKER_HEARTBEAT_INTERVAL_SECS", "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("worker binary spawns")
+fn spawn_worker(namespace: &str, metrics_port: u16, drain_timeout_secs: u64) -> ChildGuard {
+    ChildGuard(
+        Command::new(env!("CARGO_BIN_EXE_detag-worker"))
+            .env("PF_REDIS_URL", redis_url())
+            .env("PF_DATABASE_URL", database_url())
+            .env("PF_WORKER_QUEUE_NAMESPACE", namespace)
+            .env("PF_WORKER_METRICS_PORT", metrics_port.to_string())
+            .env(
+                "PF_WORKER_DRAIN_TIMEOUT_SECS",
+                drain_timeout_secs.to_string(),
+            )
+            .env("PF_WORKER_CONCURRENCY", "1")
+            .env("PF_WORKER_HEARTBEAT_INTERVAL_SECS", "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("worker binary spawns"),
+    )
 }
 
 async fn enqueue_sleeping_ping(namespace: &str, sleep_ms: u64) -> Uuid {
