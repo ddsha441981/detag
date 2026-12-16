@@ -1,0 +1,83 @@
+{
+  "convention": "PSNR = 10*log10(255^2/MSE) dB on luminance; MSE over all pixels (full) or mask<128 pixels (complement); MSE==0 -> +inf stored as \"inf\"",
+  "generator": "scripts/gen_psnr_vectors.py (P2-072, ADR-0134)",
+  "cases": [
+    {
+      "name": "identical_gradient",
+      "kind": "full",
+      "width": 64,
+      "height": 64,
+      "expected": "inf"
+    },
+    {
+      "name": "black_vs_white",
+      "kind": "full",
+      "width": 32,
+      "height": 32,
+      "expected": 0.0
+    },
+    {
+      "name": "gradient_vs_gradient_plus10",
+      "kind": "full",
+      "width": 64,
+      "height": 64,
+      "expected": 28.247581
+    },
+    {
+      "name": "gradient_vs_checker",
+      "kind": "full",
+      "width": 64,
+      "height": 64,
+      "expected": 4.816303
+    },
+    {
+      "name": "noise_vs_noise_shifted",
+      "kind": "full",
+      "width": 64,
+      "height": 64,
+      "expected": 7.874558
+    },
+    {
+      "name": "noise_vs_independent_noise",
+      "kind": "full",
+      "width": 64,
+      "height": 64,
+      "expected": 7.671571
+    },
+    {
+      "name": "sine_vs_sine_phase",
+      "kind": "full",
+      "width": 96,
+      "height": 80,
+      "expected": 21.282061
+    },
+    {
+      "name": "small_16x16_gradient",
+      "kind": "full",
+      "width": 16,
+      "height": 16,
+      "expected": 20.172003
+    },
+    {
+      "name": "complement_damage_inside_mask",
+      "kind": "complement",
+      "width": 64,
+      "height": 64,
+      "expected": "inf"
+    },
+    {
+      "name": "complement_damage_outside_mask",
+      "kind": "complement",
+      "width": 64,
+      "height": 64,
+      "expected": 18.951484
+    },
+    {
+      "name": "complement_half_mask_plus10",
+      "kind": "complement",
+      "width": 64,
+      "height": 64,
+      "expected": 28.224714
+    }
+  ]
+}
