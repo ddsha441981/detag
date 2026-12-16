@@ -66,13 +66,10 @@ pub const DEFAULT_MAX_FILL_DISTANCE_PX: f32 = 64.0;
 /// strip fixtures ~1, noisy fixture ~60 — §3).
 pub const DEFAULT_MAX_BOUNDARY_STDDEV: f32 = 16.0;
 
-/// Masked-region PSNR floor in dB (quality policy §2, the
-/// P2-045 bar): the ground-truth leg of the honest gate.
-pub const PSNR_FLOOR_DB: f32 = 38.0;
-
-/// Masked-region SSIM floor (quality policy §2): the
-/// ground-truth leg of the honest gate.
-pub const SSIM_FLOOR: f32 = 0.98;
+/// Quality floors (quality policy §2), single-sourced in
+/// [`crate::thresholds`] since P2-072; re-exported here because
+/// the fallback's ground-truth leg is their oldest consumer.
+pub use crate::thresholds::{PSNR_FLOOR_DB, SSIM_FLOOR};
 
 /// Boundary-ring width in px for the texture measurement
 /// (ADR-0109 §4): known pixels within this Chebyshev distance

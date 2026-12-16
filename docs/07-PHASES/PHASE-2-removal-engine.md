@@ -490,11 +490,11 @@
   - **AC:**
     - [x] vector match exact
 
-- [ ] **P2-072** — PSNR implementation
+- [x] **P2-072** — PSNR implementation
   - **Type:** feat · **Area:** engine/metrics · **Est:** M · **Deps:** P2-071 · **Prio:** P1
   - **Spec:** Masked PSNR (MSE over unmasked only); vector-validated; dB floor from thresholds.rs.
   - **AC:**
-    - [ ] vector match exact
+    - [x] vector match exact
 
 - [ ] **P2-073** — Masked metric service
   - **Type:** feat · **Area:** engine/metrics · **Est:** M · **Deps:** P2-072 · **Prio:** P1
