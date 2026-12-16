@@ -502,11 +502,11 @@
   - **AC:**
     - [x] edge cases handled
 
-- [ ] **P2-074** — LPIPS optional spike
+- [x] **P2-074** — LPIPS optional spike
   - **Type:** spike · **Area:** engine/metrics · **Est:** S · **Deps:** P2-073 · **Prio:** P1
   - **Spec:** ONNX LPIPS behind flag for a future perceptual metric; ADR with eval vs SSIM disagreements; off by default.
   - **AC:**
-    - [ ] ADR committed
+    - [x] ADR committed
 
 - [ ] **P2-075** — Report JSON schema
   - **Type:** feat · **Area:** engine/metrics · **Est:** M · **Deps:** P2-074 · **Prio:** P1
