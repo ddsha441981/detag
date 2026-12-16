@@ -58,9 +58,40 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// Poll /healthz until it answers 200 (panics after 10 s).
+/// Health budget: the api boots in ~6 s idle (models verified at boot)
+/// but >10 s under full-verify load on this 1.5-CPU VM (FLAKY-015 class
+/// fix — metrics.rs struck with the identical signature in P2-073
+/// verify attempt 5; same measurements as FLAKY-014: 4.5 s idle,
+/// 17.5 s cold-cache, >30 s under compile load). 60 s keeps the test
+/// meaningful (it still fails on a hung boot).
+const HEALTH_BUDGET_SECS: u64 = 60;
+
+/// Kills the spawned api on drop — including on panic unwind — so a
+/// health-timeout panic never orphans a listening api (FLAKY-015).
+struct ChildGuard(Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
+impl std::ops::Deref for ChildGuard {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ChildGuard {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+/// Poll /healthz until it answers 200 (panics after HEALTH_BUDGET_SECS).
 async fn wait_for_healthz(port: u16) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(HEALTH_BUDGET_SECS);
     loop {
         if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)).await {
             let wrote = stream
@@ -77,7 +108,7 @@ async fn wait_for_healthz(port: u16) {
             }
         }
         if std::time::Instant::now() > deadline {
-            panic!("api did not become healthy on port {port} within 10 s");
+            panic!("api did not become healthy on port {port} within {HEALTH_BUDGET_SECS} s");
         }
         sleep(Duration::from_millis(100)).await;
     }
@@ -105,13 +136,15 @@ async fn wait_for_exit(child: &mut Child) -> std::process::ExitStatus {
 async fn sigterm_drains_in_flight_request_and_exits_zero() {
     let port = free_port();
     let metrics_port = free_port();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_detag-api"))
-        .env("PF_API_PORT", port.to_string())
-        .env("PF_METRICS_PORT", metrics_port.to_string())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn detag-api");
+    let mut child = ChildGuard(
+        Command::new(env!("CARGO_BIN_EXE_detag-api"))
+            .env("PF_API_PORT", port.to_string())
+            .env("PF_METRICS_PORT", metrics_port.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn detag-api"),
+    );
     wait_for_healthz(port).await;
 
     // Hold a request open with a COMPLETE head and a PARTIAL body:
@@ -183,13 +216,15 @@ async fn sigterm_drains_in_flight_request_and_exits_zero() {
 async fn stays_up_past_shutdown_timeout_without_signal() {
     let port = free_port();
     let metrics_port = free_port();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_detag-api"))
-        .env("PF_API_PORT", port.to_string())
-        .env("PF_METRICS_PORT", metrics_port.to_string())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn detag-api");
+    let mut child = ChildGuard(
+        Command::new(env!("CARGO_BIN_EXE_detag-api"))
+            .env("PF_API_PORT", port.to_string())
+            .env("PF_METRICS_PORT", metrics_port.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn detag-api"),
+    );
     wait_for_healthz(port).await;
 
     // Past the timeout, with margin — the server must still answer.
