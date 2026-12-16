@@ -53,16 +53,44 @@ async fn http_get(port: u16, path: &str) -> std::io::Result<(String, String)> {
     Ok((status, body.to_string()))
 }
 
-/// Poll /healthz until it answers 200 (panics after 30 s).
+/// Poll /healthz until it answers 200 (panics after HEALTH_BUDGET_SECS).
 ///
 /// FLAKY-004: the 10 s deadline was too tight when all four tests
 /// spawn their apis in parallel (four 454 MB debug binaries booting
 /// at once on 1.5 shared CPUs — the spawned apis bind fast but
 /// /healthz does not answer for ~11 s; the apis are slow, not dead).
-/// 30 s still catches an api that never becomes healthy, but
+/// FLAKY-015: 30 s is still too tight — FLAKY-014 measured boot
+/// exceeding 30 s under compile load (4.5 s idle, 17.5 s cold-cache),
+/// so the budget goes to 60 s, matching the other spawned-api suites.
+/// 60 s still catches an api that never becomes healthy, but
 /// tolerates a loaded box.
+const HEALTH_BUDGET_SECS: u64 = 60;
+
+/// Kills the spawned api on drop — including on panic unwind — so a
+/// health-timeout panic never orphans a listening api (FLAKY-015).
+struct ChildGuard(Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
+impl std::ops::Deref for ChildGuard {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ChildGuard {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
 async fn wait_for_healthz(port: u16) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + Duration::from_secs(HEALTH_BUDGET_SECS);
     loop {
         if let Ok(Ok((status, _))) =
             timeout(Duration::from_secs(1), http_get(port, "/healthz")).await
@@ -72,7 +100,7 @@ async fn wait_for_healthz(port: u16) {
             }
         }
         if std::time::Instant::now() > deadline {
-            panic!("api did not become healthy on port {port} within 30 s");
+            panic!("api did not become healthy on port {port} within {HEALTH_BUDGET_SECS} s");
         }
         sleep(Duration::from_millis(100)).await;
     }
@@ -102,7 +130,7 @@ fn spawn_api(
     database_url: Option<&str>,
     redis_url: Option<&str>,
     s3_endpoint: Option<&str>,
-) -> Child {
+) -> ChildGuard {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_detag-api"));
     cmd.env("PF_API_PORT", api_port.to_string())
         .env("PF_METRICS_PORT", metrics_port.to_string())
@@ -117,7 +145,7 @@ fn spawn_api(
     if let Some(endpoint) = s3_endpoint {
         cmd.env("PF_S3_ENDPOINT", endpoint);
     }
-    cmd.spawn().expect("spawn detag-api")
+    ChildGuard(cmd.spawn().expect("spawn detag-api"))
 }
 
 /// A fake S3 for the up case: answers `200 OK` to every request
