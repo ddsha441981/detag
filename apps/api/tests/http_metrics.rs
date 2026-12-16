@@ -40,9 +40,41 @@ async fn http_get(port: u16, path: &str) -> std::io::Result<(String, String)> {
     Ok((status, body.to_string()))
 }
 
-/// Poll /healthz until it answers 200 (panics after 10 s).
+/// Health budget: the api boots in ~6 s idle (models verified at boot)
+/// but >10 s under full-verify load on this 1.5-CPU VM (FLAKY-014,
+/// strikes in P2-073 verify attempts 2 + 4; standalone passes in 6.41 s).
+/// 60 s keeps the test meaningful (it still fails on a hung boot):
+/// measured boot is 4.5 s idle but 17.5 s on a cold cache and >30 s
+/// under compile load (the 30 s budget failed standalone right after
+/// a clippy build).
+const HEALTH_BUDGET_SECS: u64 = 60;
+
+/// Kills the spawned api on drop — including on panic unwind — so a
+/// health-timeout panic never orphans a listening api (FLAKY-014).
+struct ChildGuard(Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
+impl std::ops::Deref for ChildGuard {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ChildGuard {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+/// Poll /healthz until it answers 200 (panics after HEALTH_BUDGET_SECS).
 async fn wait_for_healthz(port: u16) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(HEALTH_BUDGET_SECS);
     loop {
         if let Ok(Ok((status, _))) =
             timeout(Duration::from_secs(1), http_get(port, "/healthz")).await
@@ -52,7 +84,7 @@ async fn wait_for_healthz(port: u16) {
             }
         }
         if std::time::Instant::now() > deadline {
-            panic!("api did not become healthy on port {port} within 10 s");
+            panic!("api did not become healthy on port {port} within {HEALTH_BUDGET_SECS} s");
         }
         sleep(Duration::from_millis(100)).await;
     }
@@ -105,13 +137,18 @@ fn counter(body: &str, method: &str, route: &str, status: &str) -> u64 {
 async fn http_metrics_count_by_template_and_histogram() {
     let api_port = free_port();
     let metrics_port = free_port();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_detag-api"))
-        .env("PF_API_PORT", api_port.to_string())
-        .env("PF_METRICS_PORT", metrics_port.to_string())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn detag-api");
+    let mut child = ChildGuard(
+        Command::new(env!("CARGO_BIN_EXE_detag-api"))
+            .env("PF_API_PORT", api_port.to_string())
+            .env("PF_METRICS_PORT", metrics_port.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn detag-api"),
+    );
+    // Kill-on-drop guard: any panic below (health timeout, assertion)
+    // must not orphan the api. The guard is dropped at fn end, after
+    // the clean SIGTERM shutdown; kill() on an exited child is a no-op.
     wait_for_healthz(api_port).await;
 
     let before = scrape(metrics_port).await;
