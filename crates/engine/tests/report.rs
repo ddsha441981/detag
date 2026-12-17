@@ -52,6 +52,7 @@ fn full_jpeg() -> QualityReport {
             ssim_unmasked: Some(0.991),
             psnr_unmasked_db: Some(41.2),
             gate: Some(GateVerdict::Pass),
+            gate_reasons: vec![],
         },
         ReportEncode {
             color_mode: Some("444".to_string()),
@@ -97,6 +98,7 @@ fn report_minimal_png() {
             ssim_unmasked: Some(0.999),
             psnr_unmasked_db: Some(61.14),
             gate: None,
+            gate_reasons: vec![],
         },
         ReportEncode {
             color_mode: None,
@@ -117,6 +119,7 @@ fn report_fully_masked() {
         ssim_unmasked: None,
         psnr_unmasked_db: None,
         gate: None,
+        gate_reasons: vec![],
     };
     report.validate().expect("fully-masked report is valid");
     insta::assert_json_snapshot!(report.to_json());

@@ -39,6 +39,7 @@ use detag_core::media::MediaKind;
 use serde::{Deserialize, Serialize};
 
 use crate::encode::JpegEncodeReport;
+use crate::gate::{evaluate, GateReason};
 use crate::metrics::MaskedMetrics;
 use crate::region::{Region, RegionKind, MAX_REGION_DIMENSION, MAX_REGION_PIXELS};
 
@@ -131,17 +132,31 @@ pub struct ReportMetrics {
     /// The P2-076 gate verdict; `None` until the gate runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate: Option<GateVerdict>,
+    /// Every reason the gate failed (P2-076); empty on pass and
+    /// until the gate runs, and skipped from the JSON while empty
+    /// so the P2-075 snapshots stay byte-identical.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gate_reasons: Vec<GateReason>,
 }
 
 impl ReportMetrics {
     /// Compose the P2-073 complement pair into the report block.
-    /// The gate stays `None` — P2-076 fills it.
+    /// The gate stays `None` — [`Self::apply_gate`] fills it.
     pub fn from_masked(masked: &MaskedMetrics) -> Self {
         Self {
             ssim_unmasked: masked.ssim_unmasked,
             psnr_unmasked_db: masked.psnr_unmasked_db,
             gate: None,
+            gate_reasons: vec![],
         }
+    }
+
+    /// Run the P2-076 gate on the complement pair and fill
+    /// [`Self::gate`] + [`Self::gate_reasons`] in place.
+    pub fn apply_gate(&mut self) {
+        let outcome = evaluate(self.ssim_unmasked, self.psnr_unmasked_db);
+        self.gate = Some(outcome.verdict);
+        self.gate_reasons = outcome.reasons;
     }
 }
 
@@ -463,6 +478,7 @@ mod tests {
                 ssim_unmasked: Some(0.991),
                 psnr_unmasked_db: Some(41.2),
                 gate: Some(GateVerdict::Pass),
+                gate_reasons: vec![],
             },
             ReportEncode {
                 color_mode: Some("444".to_string()),
@@ -504,6 +520,7 @@ mod tests {
                 ssim_unmasked: Some(0.999),
                 psnr_unmasked_db: Some(61.14),
                 gate: None,
+                gate_reasons: vec![],
             },
             ReportEncode {
                 color_mode: None,
@@ -596,6 +613,7 @@ mod tests {
             ssim_unmasked: None,
             psnr_unmasked_db: None,
             gate: None,
+            gate_reasons: vec![],
         };
         let value = report.to_value();
         assert!(value["metrics"].get("ssim_unmasked").is_none());
@@ -616,6 +634,40 @@ mod tests {
         assert_eq!(metrics.ssim_unmasked, Some(0.991));
         assert_eq!(metrics.psnr_unmasked_db, Some(41.2));
         assert_eq!(metrics.gate, None);
+        assert!(metrics.gate_reasons.is_empty());
+    }
+
+    #[test]
+    fn apply_gate_fills_verdict_and_reasons() {
+        let mut metrics = ReportMetrics::from_masked(&MaskedMetrics {
+            ssim_unmasked: Some(0.97),
+            psnr_unmasked_db: Some(30.0),
+            masked_pixels: 18234,
+            unmasked_pixels: 100,
+            note: None,
+        });
+        metrics.apply_gate();
+        assert_eq!(metrics.gate, Some(GateVerdict::Fail));
+        assert_eq!(metrics.gate_reasons.len(), 2);
+        // Reasons survive the JSON roundtrip (the API contract).
+        let value = serde_json::to_value(&metrics).expect("metrics serialize");
+        assert_eq!(value["gate"], "fail");
+        assert_eq!(value["gate_reasons"].as_array().unwrap().len(), 2);
+        assert!(value["gate_reasons"][0].get("ssim_below_floor").is_some());
+        let mut passing = ReportMetrics::from_masked(&MaskedMetrics {
+            ssim_unmasked: Some(0.991),
+            psnr_unmasked_db: Some(41.2),
+            masked_pixels: 18234,
+            unmasked_pixels: 100,
+            note: None,
+        });
+        passing.apply_gate();
+        assert_eq!(passing.gate, Some(GateVerdict::Pass));
+        assert!(passing.gate_reasons.is_empty());
+        assert!(serde_json::to_value(&passing)
+            .expect("metrics serialize")
+            .get("gate_reasons")
+            .is_none());
     }
 
     #[test]

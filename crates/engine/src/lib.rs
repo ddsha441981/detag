@@ -14,6 +14,7 @@ pub mod encode;
 pub mod exif;
 pub mod fallback;
 pub mod feather;
+pub mod gate;
 pub mod guards;
 pub mod hash;
 pub mod hires;
