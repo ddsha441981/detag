@@ -1,0 +1,172 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, job_id, schema_version, engine_version, models, metrics, encode, regions, gate, retried, seed, expires_at, created_at\n         FROM quality_reports WHERE job_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "quality_reports",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "job_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "quality_reports",
+            "name": "job_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "schema_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "quality_reports",
+            "name": "schema_version"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "engine_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "quality_reports",
+            "name": "engine_version"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "models",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "quality_reports",
+            "name": "models"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "metrics",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "quality_reports",
+            "name": "metrics"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "encode",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "quality_reports",
+            "name": "encode"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "regions",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "quality_reports",
+            "name": "regions"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "gate",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "quality_reports",
+            "name": "gate"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "retried",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "quality_reports",
+            "name": "retried"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "seed",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "quality_reports",
+            "name": "seed"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "quality_reports",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "quality_reports",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "598d700fc69b6932b7796bce1c8130b5cf18a979b6c679a9336ad0e66829662a"
+}

@@ -26,10 +26,12 @@ gpu = ["ort/cuda"]
 # enough (runtime request without the feature fails closed).
 
 [dependencies]
+chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+uuid.workspace = true
 detag-core = { path = "../core" }
 # The image crate is the decoder (P2-002): only the formats the
 # matrix needs — png/jpeg/webp always, tiff/avif via the features

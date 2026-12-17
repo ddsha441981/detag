@@ -32,11 +32,15 @@
 //! `duration_frames_delta`, per-segment table) are deferred to
 //! Phase 3 — this report is image-only.
 //!
-//! No production caller yet (P2-078 persistence + the P2-052
-//! facade own wiring, the P2-048/P2-049 precedent).
+//! No production caller yet (the P2-052 facade owns wiring, the
+//! P2-048/P2-049 precedent); P2-078 lands the persistence layer
+//! (`to_new_report` + the core repo) the facade will call.
 
+use chrono::{DateTime, Utc};
 use detag_core::media::MediaKind;
+use detag_core::repos::quality_reports::NewQualityReport;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::encode::JpegEncodeReport;
 use crate::gate::{evaluate, GateReason};
@@ -410,6 +414,47 @@ impl QualityReport {
         serde_json::to_value(self).expect("QualityReport is serializable by construction")
     }
 
+    /// Split the report into the persisted row parts (P2-078,
+    /// FR-Q-02): the `models` / `metrics` / `encode` / `regions`
+    /// blocks as JSON, the gate verdict denormalized to the
+    /// `gate` column, the seed as a decimal string. The
+    /// input/output blocks are NOT stored — they live on the
+    /// upload / job / artifact rows (ADR-0140).
+    ///
+    /// Fails closed when the gate never ran (`metrics.gate` is
+    /// `None`): a persisted report without a verdict would store
+    /// a verdict that was never measured, so the caller must
+    /// gate first (P2-076 `apply_gate`) and persist after. The
+    /// `expires_at` comes from the caller's plan TTL via
+    /// [`detag_core::quality_reports::expiry_for_ttl`].
+    pub fn to_new_report(
+        &self,
+        job_id: Uuid,
+        expires_at: DateTime<Utc>,
+    ) -> Result<NewQualityReport, ReportError> {
+        let verdict = self.metrics.gate.ok_or(ReportError::Ungated)?;
+        Ok(NewQualityReport {
+            job_id,
+            schema_version: self.schema_version as i32,
+            engine_version: self.engine_version.clone(),
+            models: serde_json::to_value(&self.models)
+                .expect("ReportModels is serializable by construction"),
+            metrics: serde_json::to_value(&self.metrics)
+                .expect("ReportMetrics is serializable by construction"),
+            encode: serde_json::to_value(&self.encode)
+                .expect("ReportEncode is serializable by construction"),
+            regions: serde_json::to_value(&self.regions)
+                .expect("ReportRegion is serializable by construction"),
+            gate: match verdict {
+                GateVerdict::Pass => "pass".to_string(),
+                GateVerdict::Fail => "fail".to_string(),
+            },
+            retried: self.retried,
+            seed: self.determinism_seed.to_string(),
+            expires_at,
+        })
+    }
+
     /// Parse JSON, rejecting an unknown or missing `schema_version`
     /// BEFORE deserializing the body — a v2 document can never
     /// silently parse as v1. The parsed report is then fully
@@ -441,6 +486,11 @@ pub enum ReportError {
     /// A field value breaks the report contract.
     #[error("invalid quality report: {0}")]
     InvalidReport(String),
+    /// The report has no gate verdict yet — gate it (P2-076
+    /// `apply_gate`) before persisting (P2-078): a stored report
+    /// without a verdict would be a verdict never measured.
+    #[error("quality report has no gate verdict yet — gate it before persisting")]
+    Ungated,
     /// The JSON itself is malformed or mistyped.
     #[error("quality report JSON: {0}")]
     Json(#[from] serde_json::Error),
@@ -451,6 +501,7 @@ mod tests {
     use super::*;
     use crate::encode::EncodeSettings;
     use crate::region::RegionShape;
+    use chrono::TimeZone;
     use detag_core::media::MediaKind;
 
     /// The policy §5 example values, as a full report: every
@@ -770,6 +821,45 @@ mod tests {
         assert!(matches!(
             QualityReport::from_json(&no_version),
             Err(ReportError::UnknownSchemaVersion(0))
+        ));
+    }
+
+    #[test]
+    fn to_new_report_splits_the_persisted_parts() {
+        let job_id = Uuid::nil();
+        let expires_at = Utc.with_ymd_and_hms(2026, 12, 17, 18, 0, 0).unwrap();
+        let parts = full_report()
+            .to_new_report(job_id, expires_at)
+            .expect("gated report converts");
+        assert_eq!(parts.job_id, job_id);
+        assert_eq!(parts.schema_version, 1);
+        assert_eq!(parts.engine_version, "engine-0.1.0");
+        assert_eq!(parts.gate, "pass");
+        assert!(!parts.retried);
+        // Seed is the decimal string, not a number (data-model
+        // "seed text" — a u64 does not fit a bigint at the top).
+        assert_eq!(parts.seed, "0");
+        assert_eq!(parts.expires_at, expires_at);
+        // Blocks are the report's own blocks, serialized.
+        assert_eq!(parts.models["detector"], "dbnet-det-v2");
+        // f32 0.991 serializes as its f64 widening
+        // (0.9909999966621399) — compare with an f32-sized
+        // epsilon, not exact equality.
+        let ssim = parts.metrics["ssim_unmasked"].as_f64().unwrap();
+        assert!((ssim - 0.991f64).abs() < 1e-6);
+        assert_eq!(parts.metrics["gate"], "pass");
+        assert_eq!(parts.encode["estimated_source_q"], 92);
+        assert_eq!(parts.regions[0]["pixels"], 18234);
+    }
+
+    #[test]
+    fn to_new_report_fails_closed_when_ungated() {
+        let job_id = Uuid::nil();
+        let expires_at = Utc::now();
+        // minimal_report() never ran the gate: no verdict to store.
+        assert!(matches!(
+            minimal_report().to_new_report(job_id, expires_at),
+            Err(ReportError::Ungated)
         ));
     }
 }
