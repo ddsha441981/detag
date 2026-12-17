@@ -520,11 +520,11 @@
   - **AC:**
     - [x] gate tested incl. failure reasons
 
-- [ ] **P2-077** — Auto-retry policy
+- [x] **P2-077** — Auto-retry policy
   - **Type:** feat · **Area:** engine/metrics · **Est:** M · **Deps:** P2-076 · **Prio:** P1
   - **Spec:** Gate fail triggers one stronger retry (hi-res tiled + wider feather + color match); retried flag in report; second fail = quality_failed.
   - **AC:**
-    - [ ] retry path e2e on fixture
+    - [x] retry path e2e on fixture
 
 - [ ] **P2-078** — Report persistence
   - **Type:** feat · **Area:** engine/metrics · **Est:** S · **Deps:** P2-077 · **Prio:** P1
