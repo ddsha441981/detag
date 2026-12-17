@@ -526,11 +526,11 @@
   - **AC:**
     - [x] retry path e2e on fixture
 
-- [ ] **P2-078** — Report persistence
+- [x] **P2-078** — Report persistence
   - **Type:** feat · **Area:** engine/metrics · **Est:** S · **Deps:** P2-077 · **Prio:** P1
   - **Spec:** quality_reports row per job (data-model); report endpoint contract; retention per plan TTL.
   - **AC:**
-    - [ ] persistence + retention tested
+    - [x] persistence + retention tested
 
 - [ ] **P2-079** — Metric validation suite
   - **Type:** test · **Area:** engine/metrics · **Est:** M · **Deps:** P2-078 · **Prio:** P1
