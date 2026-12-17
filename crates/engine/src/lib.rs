@@ -32,6 +32,7 @@ pub mod ort_runtime;
 pub mod overlay;
 pub mod region;
 pub mod registry;
+pub mod report;
 pub mod rle;
 pub mod spaces;
 pub mod suite;
