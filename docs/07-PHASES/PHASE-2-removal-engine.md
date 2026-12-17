@@ -508,17 +508,17 @@
   - **AC:**
     - [x] ADR committed
 
-- [ ] **P2-075** — Report JSON schema
+- [x] **P2-075** — Report JSON schema
   - **Type:** feat · **Area:** engine/metrics · **Est:** M · **Deps:** P2-074 · **Prio:** P1
   - **Spec:** Quality report struct per quality-policy section 5 (serde, versioned); snapshot tests; consumer contract for web + API.
   - **AC:**
-    - [ ] schema snapshots locked
+    - [x] schema snapshots locked
 
-- [ ] **P2-076** — Gate evaluation + thresholds
+- [x] **P2-076** — Gate evaluation + thresholds
   - **Type:** feat · **Area:** engine/metrics · **Est:** M · **Deps:** P2-075 · **Prio:** P1
   - **Spec:** thresholds.rs single source; gate() returns pass/fail + reasons; threshold changes = ADR + calibration rerun.
   - **AC:**
-    - [ ] gate tested incl. failure reasons
+    - [x] gate tested incl. failure reasons
 
 - [ ] **P2-077** — Auto-retry policy
   - **Type:** feat · **Area:** engine/metrics · **Est:** M · **Deps:** P2-076 · **Prio:** P1

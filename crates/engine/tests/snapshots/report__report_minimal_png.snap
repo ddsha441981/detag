@@ -1,0 +1,6 @@
+---
+source: crates/engine/tests/report.rs
+assertion_line: 110
+expression: report.to_json()
+---
+"{\"schema_version\":1,\"engine_version\":\"engine-0.1.0\",\"models\":{\"detector\":\"dbnet-det-v2\",\"inpainter\":\"lama-fp16-v1\"},\"input\":{\"format\":\"png\",\"width\":512,\"height\":512,\"icc\":false},\"output\":{\"format\":\"png\",\"width\":512,\"height\":512},\"metrics\":{\"ssim_unmasked\":0.999,\"psnr_unmasked_db\":61.14},\"encode\":{},\"regions\":[],\"retried\":false,\"determinism_seed\":42}"
