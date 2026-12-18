@@ -532,11 +532,11 @@
   - **AC:**
     - [x] persistence + retention tested
 
-- [ ] **P2-079** — Metric validation suite
+- [x] **P2-079** — Metric validation suite
   - **Type:** test · **Area:** engine/metrics · **Est:** M · **Deps:** P2-078 · **Prio:** P1
   - **Spec:** Vector tests + integration: synthetic degraded outputs (blur, resize attempts) MUST fail gates - proves gates bite.
   - **AC:**
-    - [ ] degraded outputs fail
+    - [x] degraded outputs fail
 
 - [ ] **P2-080** — Metrics doc
   - **Type:** docs · **Area:** engine/metrics · **Est:** S · **Deps:** P2-079 · **Prio:** P1
