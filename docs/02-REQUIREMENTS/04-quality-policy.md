@@ -22,7 +22,7 @@ This is the most important product requirement. "Quality decrease nahi honi chah
 | JPEG re-encode quality | q >= 95, 4:4:4 chroma | encoder settings + report |
 | WebP re-encode quality | q >= 90 | encoder settings + report |
 
-Metric implementation notes: compute SSIM/PSNR between input and output restricted to the mask complement. Reference implementations are validated against known-good vectors in the golden suite (`05-QUALITY/02-quality-benchmarks.md`).
+Metric implementation notes: compute SSIM/PSNR between input and output restricted to the mask complement. Reference implementations are validated against known-good vectors in the golden suite (`05-QUALITY/02-quality-benchmarks.md`). Full definitions, the mask-complement rationale, calibration, and anti-gaming notes: `../metrics.md` (P2-080).
 
 Per-format decode/encode/metadata rules and caveats live in the format matrix (`../format-matrix.md`, P2-070): output format always equals source format, ICC is preserved byte-identical, EXIF/XMP are stripped by default, DPI is preserved where the container carries it, and every encoder path ends with the corrupted-output guard (re-sniff + decode-back + dims, mismatch = PF-4006, corrupt output never delivered).
 

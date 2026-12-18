@@ -538,11 +538,11 @@
   - **AC:**
     - [x] degraded outputs fail
 
-- [ ] **P2-080** — Metrics doc
+- [x] **P2-080** — Metrics doc
   - **Type:** docs · **Area:** engine/metrics · **Est:** S · **Deps:** P2-079 · **Prio:** P1
   - **Spec:** Math definitions, masked-region rationale, calibration link, anti-gaming notes (why mask complement).
   - **AC:**
-    - [ ] doc committed
+    - [x] doc committed
 
 ---
 
