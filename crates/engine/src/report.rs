@@ -133,6 +133,12 @@ pub struct ReportMetrics {
     /// is bit-identical); `None` iff fully masked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub psnr_unmasked_db: Option<f32>,
+    /// LPIPS-VGG distance, full image (P2-079, ADR-0141):
+    /// informational only — the gate never reads it (ADR-0136).
+    /// `None` until the LPIPS wiring ticket fills it; `Some`
+    /// carries the calibrated value, lower = more similar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lpips_unmasked: Option<f32>,
     /// The P2-076 gate verdict; `None` until the gate runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate: Option<GateVerdict>,
@@ -150,6 +156,7 @@ impl ReportMetrics {
         Self {
             ssim_unmasked: masked.ssim_unmasked,
             psnr_unmasked_db: masked.psnr_unmasked_db,
+            lpips_unmasked: None,
             gate: None,
             gate_reasons: vec![],
         }
@@ -373,6 +380,13 @@ impl QualityReport {
                 ));
             }
         }
+        if let Some(lpips) = self.metrics.lpips_unmasked {
+            if !lpips.is_finite() {
+                return Err(ReportError::InvalidReport(
+                    "metrics.lpips_unmasked must be finite when present".to_string(),
+                ));
+            }
+        }
         for region in &self.regions {
             if region.id == 0 {
                 return Err(ReportError::InvalidReport(
@@ -528,6 +542,7 @@ mod tests {
             ReportMetrics {
                 ssim_unmasked: Some(0.991),
                 psnr_unmasked_db: Some(41.2),
+                lpips_unmasked: None,
                 gate: Some(GateVerdict::Pass),
                 gate_reasons: vec![],
             },
@@ -570,6 +585,7 @@ mod tests {
             ReportMetrics {
                 ssim_unmasked: Some(0.999),
                 psnr_unmasked_db: Some(61.14),
+                lpips_unmasked: None,
                 gate: None,
                 gate_reasons: vec![],
             },
@@ -663,6 +679,7 @@ mod tests {
         report.metrics = ReportMetrics {
             ssim_unmasked: None,
             psnr_unmasked_db: None,
+            lpips_unmasked: None,
             gate: None,
             gate_reasons: vec![],
         };
@@ -795,6 +812,27 @@ mod tests {
         let mut report = full_report();
         report.metrics.psnr_unmasked_db = Some(f32::NAN);
         assert!(report.validate().is_err());
+        let mut report = full_report();
+        report.metrics.lpips_unmasked = Some(f32::NAN);
+        assert!(report.validate().is_err());
+        let mut report = full_report();
+        report.metrics.lpips_unmasked = Some(f32::INFINITY);
+        assert!(report.validate().is_err());
+    }
+
+    #[test]
+    fn lpips_unmasked_roundtrips_and_stays_out_of_snapshots_while_none() {
+        // P2-079: the LPIPS field is additive — old snapshots stay
+        // byte-identical while it is None, and a filled value
+        // round-trips through the JSON contract.
+        let json = full_report().to_json();
+        assert!(!json.contains("lpips_unmasked"));
+        let mut report = full_report();
+        report.metrics.lpips_unmasked = Some(0.0044);
+        assert!(report.validate().is_ok());
+        let parsed = QualityReport::from_json(&report.to_json()).expect("lpips report parses");
+        assert_eq!(parsed, report);
+        assert_eq!(parsed.metrics.lpips_unmasked, Some(0.0044));
     }
 
     #[test]

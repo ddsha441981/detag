@@ -51,6 +51,7 @@ fn full_jpeg() -> QualityReport {
         ReportMetrics {
             ssim_unmasked: Some(0.991),
             psnr_unmasked_db: Some(41.2),
+            lpips_unmasked: None,
             gate: Some(GateVerdict::Pass),
             gate_reasons: vec![],
         },
@@ -97,6 +98,7 @@ fn report_minimal_png() {
         ReportMetrics {
             ssim_unmasked: Some(0.999),
             psnr_unmasked_db: Some(61.14),
+            lpips_unmasked: None,
             gate: None,
             gate_reasons: vec![],
         },
@@ -118,6 +120,7 @@ fn report_fully_masked() {
     report.metrics = ReportMetrics {
         ssim_unmasked: None,
         psnr_unmasked_db: None,
+        lpips_unmasked: None,
         gate: None,
         gate_reasons: vec![],
     };
