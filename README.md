@@ -15,12 +15,12 @@ quality gates, observability. Provenance marks (C2PA) are preserved by
 default; stripping them is a gated feature, and invisible-watermark
 (SynthID-class) removal is research-only — see the compliance doc.
 
-## Status (2026-12-15)
+## Status (2026-12-18)
 
-**v0.7.0** released 2026-12-15 (tag `v0.7.0`) — epic E2.6
-(Output encode & metadata) is 12/12 tickets done, COMPLETE, Phase 2
-at 70/102, 286/672 overall (Phase 0: 105/108, Phase 1: 111/111).
-2,007 tests green (`just verify`), CI pending on the merge push
+**v0.8.0** released 2026-12-18 (tag `v0.8.0`) — epic E2.7
+(Quality metrics) is 10/10 tickets done, COMPLETE, Phase 2
+at 80/102, 296/672 overall (Phase 0: 105/108, Phase 1: 111/111).
+2,069 tests green (`just verify`), CI pending on the merge push
 (driver pushes main + tag); Commits #197 stays red (lowercase merge
 subject, historical, not rewritten).
 
@@ -32,8 +32,8 @@ admin usage view + CSV export, reconciliation, abuse spike detection,
 support tooling (user view/lookup, quota grants, refund guidance,
 ticket notes), email preferences + 21-template matrix.
 
-Not built yet: quality metrics + report (Phase 2, E2.7 next —
-current ticket P2-071 SSIM implementation) and the wiring of the
+Not built yet: the engine facade + CLI (Phase 2, E2.8 next —
+current ticket P2-081 Engine trait + pipeline) and the wiring of the
 engine into jobs — job creation is a 501 stub, so no watermark can be
 removed through the API yet. No console (Phase 4), no video pipeline
 (Phase 3), nothing deployed.
@@ -82,6 +82,19 @@ preservation (byte-identical), EXIF/XMP strip-by-default, DPI/aspect
 preservation, output naming/keys, the encode bench + suite, the
 corrupted-output guard (PF-4006 — corrupt output never delivered),
 and the format matrix doc — library code so far, with no job caller
+yet (E2.8 facade / Phase 3 wiring).
+
+Live in E2.7: the SSIM (gaussian 11x11 σ=1.5) + PSNR implementations
+with complement primitives, the masked metric service
+(`masked_metrics` — fail-closed on fully-masked / empty-mask /
+non-finite), the gate evaluation with thresholds (SSIM ≥ 0.98 /
+PSNR ≥ 38 dB on the mask complement, failure reasons), the
+auto-retry policy (one stronger retry, then quality_failed), report
+persistence (`quality_reports` rows, 6 h TTL, purge), the metric
+validation suite (degraded outputs provably fail the gate), the LPIPS
+calibration (candidate informational floor ≤ 0.01, tone blind spot
+stands), and the metrics doc (`docs/metrics.md` — math, complement
+rationale, anti-gaming) — library code so far, with no job caller
 yet (E2.8 facade / Phase 3 wiring).
 
 ## Known limitations (measured, 2026-12-07)
