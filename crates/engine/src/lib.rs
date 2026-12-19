@@ -25,6 +25,7 @@ pub mod mask;
 pub mod mask_event;
 pub mod mask_suite;
 pub mod memcap;
+pub mod metadata;
 pub mod metrics;
 pub mod morphology;
 pub mod nms;
