@@ -16,19 +16,32 @@
 //! is refused — the v1 pipeline is 8-bit throughout (detectors and
 //! inpainters are `RgbImage`), so a 16-bit input is a fail-closed
 //! error, not a silent down-conversion (ADR-0143 §5).
+//!
+//! Modes: [`Engine::detect_only`] (P2-082) runs intake → detect →
+//! plan only and returns no output bytes; [`Engine::metadata_only`]
+//! (P2-083, ADR-0145) rewrites container metadata at the byte level
+//! — EXIF/XMP stripped, C2PA preserved, stored pixels bit-exact —
+//! and accepts 16-bit sources, because it never touches pixels.
+
+use std::collections::BTreeMap;
+use std::time::Instant;
 
 use image::{DynamicImage, GrayImage, RgbImage, RgbaImage};
 use thiserror::Error;
 
 use crate::budget::DecodeBudget;
 use crate::detect::{match_pack_with_priors, MatchError, PositionPriors};
+use crate::detection_result::{DetectionResult, DetectionThresholds, DetectionTimings};
 use crate::encode::{
-    encode_jpeg_with_icc, encode_png_with_icc, encode_webp_with_icc, verify_encoded_output,
-    EncodePolicyError, JpegEncodeError, OutputGuardError, PngEncodeError, WebpEncodeError,
+    encode_jpeg_with_icc, encode_png_with_icc, encode_webp_with_icc, scan_metadata_presence,
+    verify_encoded_output, EncodePolicyError, JpegEncodeError, OutputGuardError, PngEncodeError,
+    WebpEncodeError,
 };
 use crate::fallback::{FallbackConfig, FallbackError, TeleaInpainter};
 use crate::gate::{evaluate, GateOutcome};
 use crate::inpaint::{InpaintError, LamaInpainter};
+use crate::intake::decode_image;
+use crate::metadata::{strip_metadata, MetadataError, MetadataOnlyOutput};
 use crate::metrics::{masked_metrics, MaskedMetrics, MetricsError};
 use crate::morphology::{dilate_mask, MorphologyError};
 use crate::nms::{merge_region_set, NmsError};
@@ -255,6 +268,12 @@ impl From<MetricsError> for EngineError {
     }
 }
 
+impl From<MetadataError> for EngineError {
+    fn from(err: MetadataError) -> Self {
+        EngineError::Encode(err.to_string())
+    }
+}
+
 /// The output of one [`Engine::process`] run.
 #[derive(Debug)]
 pub struct EngineOutput {
@@ -347,6 +366,19 @@ pub trait QcStage {
     ) -> Result<(MaskedMetrics, GateOutcome), EngineError>;
 }
 
+/// The output of one [`Engine::detect_only`] run: the removal
+/// mask plus the detection document. No output bytes — no pixel
+/// can change (P2-082, ADR-0144, FR-D-04). The job layer writes
+/// `mask.png` from `mask` and `detections.json` from
+/// `detections.to_json()`.
+#[derive(Debug, Clone)]
+pub struct DetectOnlyOutput {
+    /// The removal mask in decoded space (255 = would remove).
+    pub mask: GrayImage,
+    /// The detection document (versioned, validated).
+    pub detections: DetectionResult,
+}
+
 /// The engine facade: one call runs the whole pipeline.
 pub trait Engine {
     /// Run `input` through intake → detect → plan → inpaint →
@@ -354,6 +386,30 @@ pub trait Engine {
     /// failure is a returned outcome (report verdict `Fail`),
     /// not an error.
     fn process(&self, input: &[u8], params: &EngineParams) -> Result<EngineOutput, EngineError>;
+
+    /// Dry run (FR-D-04): run intake → detect → plan only and
+    /// return the mask + detections. No inpaint / encode / QC
+    /// stage runs, so no pixel changes — the method returns no
+    /// output bytes at all.
+    fn detect_only(
+        &self,
+        input: &[u8],
+        params: &EngineParams,
+    ) -> Result<DetectOnlyOutput, EngineError>;
+
+    /// Metadata-only rewrite (FR-D-09, NFR-43): strip EXIF/XMP
+    /// at the byte level and return the rewritten container.
+    /// The compressed pixel payload is copied, never
+    /// re-encoded, so stored pixels are bit-exact; C2PA is
+    /// preserved. TIFF/AVIF fail closed (no surgery path yet)
+    /// and video fails closed at intake (Phase 3 wires the
+    /// ffmpeg stream copy). Unlike `process`, this accepts
+    /// 16-bit sources — it never touches pixels (ADR-0145).
+    fn metadata_only(
+        &self,
+        input: &[u8],
+        params: &EngineParams,
+    ) -> Result<MetadataOnlyOutput, EngineError>;
 }
 
 /// Rasterize one region shape into `mask` (`true` = remove).
@@ -507,6 +563,35 @@ impl DefaultDetect {
         self.textdet = Some(detector);
         self.textdet_label = label;
         self
+    }
+
+    /// Pack version stamped on dry-run results.
+    pub fn pack_version(&self) -> u32 {
+        self.pack.version
+    }
+
+    /// Per-template NCC thresholds, by template name (pack
+    /// manifest — the thresholds that governed the run).
+    pub fn match_thresholds(&self) -> BTreeMap<String, f32> {
+        self.pack
+            .templates
+            .iter()
+            .map(|t| (t.name.clone(), t.params.match_threshold))
+            .collect()
+    }
+
+    /// Text-detector thresholds (bin / box / unclip) when one is
+    /// configured, else `None`.
+    pub fn text_thresholds(&self) -> Option<(f32, f32, f32)> {
+        self.textdet.as_ref().map(|d| {
+            let c = d.config();
+            (c.bin_thresh, c.box_thresh, c.unclip_ratio)
+        })
+    }
+
+    /// Whether the ONNX text detector is configured.
+    pub fn has_textdet(&self) -> bool {
+        self.textdet.is_some()
     }
 }
 
@@ -765,10 +850,16 @@ impl DefaultEngine {
         self.inpaint.with_lama(lama);
         self
     }
-}
 
-impl Engine for DefaultEngine {
-    fn process(&self, input: &[u8], params: &EngineParams) -> Result<EngineOutput, EngineError> {
+    /// The shared intake → detect → plan prefix of `process`
+    /// and `detect_only` (one source of truth; ADR-0144 §2).
+    /// Returns the prepared input plus the detect-stage wall
+    /// time in ms (for the dry-run timings).
+    fn prepare(
+        &self,
+        input: &[u8],
+        params: &EngineParams,
+    ) -> Result<(PreparedInput, u64), EngineError> {
         params.validate()?;
         let intake = run_intake(
             input,
@@ -785,8 +876,49 @@ impl Engine for DefaultEngine {
         let (width, height) = (intake.width, intake.height);
         let image = intake.image.to_rgb8();
         let icc_bytes: Option<Vec<u8>> = intake.icc.bytes.clone();
+        let start = Instant::now();
         let regions = self.detect.detect(&image, params)?;
+        let detect_ms = start.elapsed().as_millis() as u64;
         let mask = self.plan.plan(&regions, width, height, params)?;
+        Ok((
+            PreparedInput {
+                kind,
+                width,
+                height,
+                image,
+                icc: icc_bytes,
+                regions,
+                mask,
+            },
+            detect_ms,
+        ))
+    }
+}
+
+/// The prepared input: everything intake → detect → plan
+/// produces, shared by `process` and `detect_only`.
+struct PreparedInput {
+    kind: MediaKind,
+    width: u32,
+    height: u32,
+    image: RgbImage,
+    icc: Option<Vec<u8>>,
+    regions: Vec<Region>,
+    mask: GrayImage,
+}
+
+impl Engine for DefaultEngine {
+    fn process(&self, input: &[u8], params: &EngineParams) -> Result<EngineOutput, EngineError> {
+        let (prepared, _) = self.prepare(input, params)?;
+        let PreparedInput {
+            kind,
+            width,
+            height,
+            image,
+            icc: icc_bytes,
+            regions,
+            mask,
+        } = prepared;
         let in_gray = image::imageops::grayscale(&image);
 
         // One attempt: inpaint + encode + score. The closure
@@ -908,6 +1040,115 @@ impl Engine for DefaultEngine {
             mask,
             report,
         })
+    }
+
+    fn detect_only(
+        &self,
+        input: &[u8],
+        params: &EngineParams,
+    ) -> Result<DetectOnlyOutput, EngineError> {
+        let (prepared, detect_ms) = self.prepare(input, params)?;
+        let PreparedInput {
+            width,
+            height,
+            regions,
+            mask,
+            ..
+        } = prepared;
+        let mut thresholds = DetectionThresholds {
+            match_thresholds: self.detect.match_thresholds(),
+            ..Default::default()
+        };
+        if let Some((bin, box_t, unclip)) = self.detect.text_thresholds() {
+            thresholds.text_bin_thresh = Some(bin);
+            thresholds.text_box_thresh = Some(box_t);
+            thresholds.text_unclip_ratio = Some(unclip);
+        }
+        // Per-stage timings are filled only when that stage ran
+        // alone: template matching and text detection share one
+        // `detect()` call, so a split would be invented (ADR-0144
+        // §3). The total is always measured.
+        let timings = DetectionTimings {
+            match_ms: if self.detect.has_textdet() {
+                None
+            } else {
+                Some(detect_ms)
+            },
+            total_ms: detect_ms,
+            ..Default::default()
+        };
+        let detections = DetectionResult::new(
+            width,
+            height,
+            regions,
+            Some(self.detect.pack_version()),
+            BTreeMap::new(),
+            thresholds,
+            timings,
+        );
+        // A returned dry run is always a valid document (the
+        // CI-FAIL-040 lesson).
+        detections
+            .validate()
+            .map_err(|e| EngineError::Detect(e.to_string()))?;
+        Ok(DetectOnlyOutput { mask, detections })
+    }
+
+    fn metadata_only(
+        &self,
+        input: &[u8],
+        params: &EngineParams,
+    ) -> Result<MetadataOnlyOutput, EngineError> {
+        params.validate()?;
+        let intake = run_intake(
+            input,
+            params.max_bytes,
+            DecodeBudget::new(params.decode_budget_bytes),
+        )?;
+        let kind = intake.kind;
+        // Byte surgery exists only for JPEG/PNG/WebP (ADR-0145
+        // §4): TIFF needs an IFD rewrite, AVIF a meta-box
+        // rewrite, video is Phase 3 (ffmpeg stream copy).
+        match kind {
+            MediaKind::Jpeg | MediaKind::Png | MediaKind::WebP => {}
+            other => {
+                return Err(EngineError::Unsupported(format!(
+                    "metadata_only has no byte-surgery path for {other:?} in this ticket"
+                )));
+            }
+        }
+        let mut stripped = strip_metadata(input, kind)?;
+        // The orientation tag goes with the EXIF: record it so
+        // the job layer can warn (stored pixels are unchanged,
+        // but a viewer now shows stored orientation — ADR-0145 §5).
+        stripped.orientation_tag_removed = intake
+            .exif
+            .orientation
+            .is_some_and(|orientation| orientation != 1);
+        // Prove the AC in production, not just in tests (the
+        // P2-061/P2-069 precedent): the output re-scans with no
+        // EXIF/XMP, and decodes to the same stored pixels as the
+        // input. The reference is the raw decode — intake.image
+        // is orientation-normalized, the container bytes are not.
+        let presence =
+            scan_metadata_presence(&stripped.output, kind).map_err(EngineError::Encode)?;
+        if presence.exif || presence.xmp {
+            return Err(EngineError::Encode(
+                "metadata_only output still carries EXIF/XMP (PF-4006)".to_string(),
+            ));
+        }
+        let reference =
+            decode_image(input, kind).map_err(|e| EngineError::Encode(e.to_string()))?;
+        let decoded =
+            decode_image(&stripped.output, kind).map_err(|e| EngineError::Encode(e.to_string()))?;
+        if decoded.image.color() != reference.image.color()
+            || decoded.image.as_bytes() != reference.image.as_bytes()
+        {
+            return Err(EngineError::Encode(
+                "metadata_only output pixels differ from input (PF-4006)".to_string(),
+            ));
+        }
+        Ok(stripped)
     }
 }
 

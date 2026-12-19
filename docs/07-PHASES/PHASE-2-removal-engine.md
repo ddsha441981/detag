@@ -554,17 +554,17 @@
   - **AC:**
     - [x] pipeline e2e on fixture
 
-- [ ] **P2-082** — Dry-run mode
+- [x] **P2-082** — Dry-run mode
   - **Type:** feat · **Area:** engine/core · **Est:** S · **Deps:** P2-081 · **Prio:** P1
   - **Spec:** mode=detect_only: mask + detections only, no pixel edit (FR-D-04); artifacts mask.png + detections.json.
   - **AC:**
-    - [ ] no pixel change verified
+    - [x] no pixel change verified
 
-- [ ] **P2-083** — metadata_only mode
+- [x] **P2-083** — metadata_only mode
   - **Type:** feat · **Area:** engine/core · **Est:** M · **Deps:** P2-082 · **Prio:** P1
   - **Spec:** Metadata rewrite path (EXIF strip, C2PA preserve) with true stream copy for video (Phase 3 wires); images: strip only; untouched pixels bit-exact.
   - **AC:**
-    - [ ] pixels bit-exact
+    - [x] pixels bit-exact
 
 - [ ] **P2-084** — pf-engine CLI
   - **Type:** feat · **Area:** engine/core · **Est:** M · **Deps:** P2-083 · **Prio:** P1
