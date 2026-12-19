@@ -548,11 +548,11 @@
 
 ## E2.8 — Engine facade & CLI (area: engine/core)
 
-- [ ] **P2-081** — Engine trait + pipeline
+- [x] **P2-081** — Engine trait + pipeline
   - **Type:** feat · **Area:** engine/core · **Est:** M · **Deps:** — · **Prio:** P1
   - **Spec:** crates/engine: Engine::process(input, params) returns {output, mask, report}; stage traits (Detect, Plan, Inpaint, Encode, QC) composable; params validated.
   - **AC:**
-    - [ ] pipeline e2e on fixture
+    - [x] pipeline e2e on fixture
 
 - [ ] **P2-082** — Dry-run mode
   - **Type:** feat · **Area:** engine/core · **Est:** S · **Deps:** P2-081 · **Prio:** P1
