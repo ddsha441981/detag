@@ -566,11 +566,11 @@
   - **AC:**
     - [x] pixels bit-exact
 
-- [ ] **P2-084** — pf-engine CLI
+- [x] **P2-084** — pf-engine CLI
   - **Type:** feat · **Area:** engine/core · **Est:** M · **Deps:** P2-083 · **Prio:** P1
   - **Spec:** bin: inspect an image, flags for backend/tiles/dry-run, outputs mask/report/result; used for debugging + golden triage.
   - **AC:**
-    - [ ] CLI processes fixture
+    - [x] CLI processes fixture
 
 - [ ] **P2-085** — CLI tests
   - **Type:** test · **Area:** engine/core · **Est:** M · **Deps:** P2-084 · **Prio:** P1

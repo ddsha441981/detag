@@ -75,6 +75,10 @@ path = "src/bin/calibrate.rs"
 name = "pf-eval"
 path = "src/bin/eval.rs"
 
+[[bin]]
+name = "pf-engine"
+path = "src/bin/engine.rs"
+
 [[bench]]
 name = "detect"
 harness = false
