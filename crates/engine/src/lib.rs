@@ -31,6 +31,7 @@ pub mod nms;
 pub mod orientation;
 pub mod ort_runtime;
 pub mod overlay;
+pub mod pipeline;
 pub mod region;
 pub mod registry;
 pub mod report;
