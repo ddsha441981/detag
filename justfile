@@ -289,6 +289,20 @@ eval:
 eval-json:
     cargo run -q -p detag-engine --bin pf-eval -- --json
 
+# Golden regression runner (P2-086): the full fixture suite end to end —
+# every P2-026 detect-eval fixture through DefaultEngine::process with
+# the pinned prod pack, one row per fixture + a summary table. FAILS
+# (exit 1) when any fixture trips a quality-policy §2 floor (SSIM >=
+# 0.98, PSNR >= 38 dB on the mask complement), dims/format drift, or a
+# process/decode/report failure — the failing row names the tripped
+# floor. Template-only detection, no model file, so this runs in CI.
+golden:
+    cargo run -q -p detag-engine --bin pf-golden
+
+# Same golden run as machine-readable JSON (P2-086).
+golden-json:
+    cargo run -q -p detag-engine --bin pf-golden -- --json
+
 # Overlay-vs-scene ablation (P2-037, ADR-0100): regenerates the
 # committed table docs/eval/overlay-ablation-p2-037.md from the
 # paired overlay/scene fixture sets. No pass/fail gate — the
