@@ -578,11 +578,11 @@
   - **AC:**
     - [x] determinism hash equal
 
-- [ ] **P2-086** — Golden regression runner
+- [x] **P2-086** — Golden regression runner
   - **Type:** chore · **Area:** engine/core · **Est:** M · **Deps:** P2-085 · **Prio:** P1
   - **Spec:** `just golden`: full fixture suite with per-fixture report + summary table; CI job on engine changes; failures annotate the tripped floor.
   - **AC:**
-    - [ ] runner in CI
+    - [x] runner in CI
 
 - [ ] **P2-087** — Engine version stamping
   - **Type:** feat · **Area:** engine/core · **Est:** S · **Deps:** P2-086 · **Prio:** P1

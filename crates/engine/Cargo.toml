@@ -79,6 +79,10 @@ path = "src/bin/eval.rs"
 name = "pf-engine"
 path = "src/bin/engine.rs"
 
+[[bin]]
+name = "pf-golden"
+path = "src/bin/golden.rs"
+
 [[bench]]
 name = "detect"
 harness = false

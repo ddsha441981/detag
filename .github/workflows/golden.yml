@@ -1,0 +1,44 @@
+# Golden regression runner (P2-086, ADR-0148).
+#
+# Runs `just golden` — the full fixture suite end to end (every P2-026
+# detect-eval fixture through the engine with the pinned prod pack, one
+# row per fixture + a summary table) — on engine changes only. Template-
+# only detection, no model file and no services, so the job needs
+# neither postgres/redis nor a models dir.
+#
+# NOTE (CI-WORKFLOWS-001): workflow files cannot be pushed via the
+# GitHub App (403 — it lacks the `workflows` permission), so this job
+# does NOT run remotely until the parent/owner pushes the workflow
+# files another way. Until then `just golden` locally is the gate.
+name: Golden
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/engine/**"
+      - "justfile"
+      - ".github/workflows/golden.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "crates/engine/**"
+      - "justfile"
+      - ".github/workflows/golden.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  golden:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install just (task runner)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - name: golden (full fixture suite, per-fixture report + summary)
+        run: just golden
