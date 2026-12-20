@@ -108,6 +108,7 @@ fn report_with(masked: &MaskedMetrics) -> QualityReport {
         ReportModels {
             detector: REPORT_DETECTOR_LABEL.to_string(),
             inpainter: REPORT_INPAINTER_LABEL.to_string(),
+            template_pack: None,
         },
         ReportInput {
             format: "png".to_string(),

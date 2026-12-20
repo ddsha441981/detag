@@ -584,11 +584,11 @@
   - **AC:**
     - [x] runner in CI
 
-- [ ] **P2-087** — Engine version stamping
+- [x] **P2-087** — Engine version stamping
   - **Type:** feat · **Area:** engine/core · **Est:** S · **Deps:** P2-086 · **Prio:** P1
   - **Spec:** engine_version + model versions embedded in every report; provenance for support/debug.
   - **AC:**
-    - [ ] versions present in reports
+    - [x] versions present in reports
 
 - [ ] **P2-088** — Crash-safe temp management
   - **Type:** feat · **Area:** engine/core · **Est:** S · **Deps:** P2-087 · **Prio:** P1

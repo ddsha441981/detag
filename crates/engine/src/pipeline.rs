@@ -29,6 +29,7 @@ use std::time::Instant;
 use image::{DynamicImage, GrayImage, RgbImage, RgbaImage};
 use thiserror::Error;
 
+use crate::batch::model_version_entry;
 use crate::budget::DecodeBudget;
 use crate::detect::{match_pack_with_priors, MatchError, PositionPriors};
 use crate::detection_result::{DetectionResult, DetectionThresholds, DetectionTimings};
@@ -570,6 +571,25 @@ impl DefaultDetect {
         self.pack.version
     }
 
+    /// Pack stamp for reports (P2-087): the pack's `detector_id`
+    /// (`"template-pack-prod-1"`) — the canonical provenance
+    /// string (ADR-0087), the same string the batch stamps on
+    /// its regions and the report's `models.template_pack`
+    /// carries.
+    pub fn pack_detector_id(&self) -> String {
+        self.pack.detector_id()
+    }
+
+    /// Model version entry for the configured text detector, if
+    /// it reports one (P2-087 — the batch's shared rule: a model
+    /// reporting `i64::MAX` / no version contributes no entry).
+    /// `None` on the template-only engine: no detector ran, so
+    /// no entry is invented.
+    pub fn textdet_model_version(&self) -> Option<(String, String)> {
+        let detector = self.textdet.as_ref()?;
+        model_version_entry(detector)
+    }
+
     /// Per-template NCC thresholds, by template name (pack
     /// manifest — the thresholds that governed the run).
     pub fn match_thresholds(&self) -> BTreeMap<String, f32> {
@@ -619,7 +639,10 @@ impl DetectStage for DefaultDetect {
                 },
                 kind: RegionKind::Template,
                 confidence: m.score.clamp(0.0, 1.0),
-                source_model: Some(format!("template-pack v{}", self.pack.version)),
+                // P2-087: the pack's canonical detector_id, not
+                // "template-pack v{}" — the batch stamps
+                // detector_id() too, so both producers agree.
+                source_model: Some(self.pack.detector_id()),
             })
             .collect();
         if let Some(detector) = &self.textdet {
@@ -1009,6 +1032,9 @@ impl Engine for DefaultEngine {
             ReportModels {
                 detector: REPORT_DETECTOR_LABEL.to_string(),
                 inpainter: self.inpaint.inpainter_label(params).to_string(),
+                // P2-087: the pack stamp, wired for real — the
+                // pack that produced this report's template regions.
+                template_pack: Some(self.detect.pack_detector_id()),
             },
             ReportInput {
                 format: format_label(kind).to_string(),
@@ -1077,12 +1103,20 @@ impl Engine for DefaultEngine {
             total_ms: detect_ms,
             ..Default::default()
         };
+        // Model versions (P2-087): the text detector's reported
+        // version, if it reports one — empty on the template-only
+        // engine (absence means "version unknown", never "model
+        // did not run"; the stage's thresholds/timings show that).
+        let mut model_versions = BTreeMap::new();
+        if let Some((model_id, version)) = self.detect.textdet_model_version() {
+            model_versions.insert(model_id, version);
+        }
         let detections = DetectionResult::new(
             width,
             height,
             regions,
             Some(self.detect.pack_version()),
-            BTreeMap::new(),
+            model_versions,
             thresholds,
             timings,
         );

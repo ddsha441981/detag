@@ -1,6 +1,5 @@
 ---
 source: crates/engine/tests/report.rs
-assertion_line: 77
 expression: report.to_json()
 ---
-"{\"schema_version\":1,\"engine_version\":\"engine-0.1.0\",\"models\":{\"detector\":\"dbnet-det-v2\",\"inpainter\":\"lama-fp16-v1\"},\"input\":{\"format\":\"jpeg\",\"width\":4032,\"height\":3024,\"icc\":true},\"output\":{\"format\":\"jpeg\",\"width\":4032,\"height\":3024,\"jpeg_quality\":95},\"metrics\":{\"ssim_unmasked\":0.991,\"psnr_unmasked_db\":41.2,\"gate\":\"pass\"},\"encode\":{\"color_mode\":\"444\",\"estimated_source_q\":92},\"regions\":[{\"id\":1,\"type\":\"template\",\"confidence\":0.94,\"pixels\":18234}],\"retried\":false,\"determinism_seed\":0}"
+"{\"schema_version\":1,\"engine_version\":\"engine-0.1.0\",\"models\":{\"detector\":\"dbnet-det-v2\",\"inpainter\":\"lama-fp16-v1\",\"template_pack\":\"template-pack-prod-1\"},\"input\":{\"format\":\"jpeg\",\"width\":4032,\"height\":3024,\"icc\":true},\"output\":{\"format\":\"jpeg\",\"width\":4032,\"height\":3024,\"jpeg_quality\":95},\"metrics\":{\"ssim_unmasked\":0.991,\"psnr_unmasked_db\":41.2,\"gate\":\"pass\"},\"encode\":{\"color_mode\":\"444\",\"estimated_source_q\":92},\"regions\":[{\"id\":1,\"type\":\"template\",\"confidence\":0.94,\"pixels\":18234}],\"retried\":false,\"determinism_seed\":0}"

@@ -30,6 +30,8 @@ fn models() -> ReportModels {
     ReportModels {
         detector: REPORT_DETECTOR_LABEL.to_string(),
         inpainter: REPORT_INPAINTER_LABEL.to_string(),
+        // P2-087: the pack stamp rides in every snapshot report.
+        template_pack: Some("template-pack-prod-1".to_string()),
     }
 }
 
