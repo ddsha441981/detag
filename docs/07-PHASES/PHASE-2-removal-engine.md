@@ -590,11 +590,11 @@
   - **AC:**
     - [x] versions present in reports
 
-- [ ] **P2-088** — Crash-safe temp management
+- [x] **P2-088** — Crash-safe temp management
   - **Type:** feat · **Area:** engine/core · **Est:** S · **Deps:** P2-087 · **Prio:** P1
   - **Spec:** Per-job temp dir (uuid), cleanup on drop + boot sweep of orphans; no cross-job contamination; disk budget guard.
   - **AC:**
-    - [ ] orphan sweep tested
+    - [x] orphan sweep tested
 
 - [ ] **P2-089** — Engine architecture doc
   - **Type:** docs · **Area:** engine/core · **Est:** S · **Deps:** P2-088 · **Prio:** P1
