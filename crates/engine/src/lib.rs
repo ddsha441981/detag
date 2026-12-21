@@ -21,6 +21,7 @@ pub mod hires;
 pub mod icc;
 pub mod inpaint;
 pub mod intake;
+pub mod jobtemp;
 pub mod mask;
 pub mod mask_event;
 pub mod mask_suite;
