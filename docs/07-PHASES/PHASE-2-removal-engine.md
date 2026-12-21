@@ -596,11 +596,11 @@
   - **AC:**
     - [x] orphan sweep tested
 
-- [ ] **P2-089** — Engine architecture doc
+- [x] **P2-089** — Engine architecture doc
   - **Type:** docs · **Area:** engine/core · **Est:** S · **Deps:** P2-088 · **Prio:** P1
   - **Spec:** Stage graph, extension points, performance notes, determinism statement; links architecture diagrams.
   - **AC:**
-    - [ ] doc committed
+    - [x] doc committed
 
 ---
 
