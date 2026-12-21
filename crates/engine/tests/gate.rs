@@ -20,6 +20,7 @@ fn report_with(ssim: Option<f32>, psnr: Option<f32>) -> QualityReport {
         ReportModels {
             detector: REPORT_DETECTOR_LABEL.to_string(),
             inpainter: REPORT_INPAINTER_LABEL.to_string(),
+            template_pack: None,
         },
         ReportInput {
             format: "png".to_string(),

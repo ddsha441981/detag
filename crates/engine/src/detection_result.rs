@@ -29,6 +29,10 @@
 //!   let the two copies disagree. The region SHAPE is the shared
 //!   `Region`/`RegionShape` type (same validation, same JSON), and
 //!   every region is validated against the result's dims.
+//! * `engine_version` is the [`ENGINE_VERSION`](crate::report::ENGINE_VERSION)
+//!   stamp (P2-087): the engine build that produced this result.
+//!   Required, never empty — a detection report without its engine
+//!   version cannot be traced for support/debug.
 //! * `pack_version` is the [`TemplatePack`](crate::template_pack::TemplatePack)
 //!   version (`version`, integer `>= 1`) that produced the
 //!   template regions; `None` when no template pack ran (a
@@ -72,7 +76,8 @@
 //!
 //! [`DetectionResult::validate`] (called by `from_json` after
 //! parsing — the CI-FAIL-040 lesson: a parsed result is always a
-//! valid result) rejects: a wrong schema version, image dims
+//! valid result) rejects: a wrong schema version, an empty
+//! `engine_version`, image dims
 //! outside the P2-006 cap (1..=8000 per side, <= 64 MP), any
 //! region that fails [`Region::validate`](crate::region::Region::validate),
 //! a `pack_version` of 0, an empty model id or version, a
@@ -86,6 +91,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::region::{Region, MAX_REGION_DIMENSION, MAX_REGION_PIXELS};
+use crate::report::ENGINE_VERSION;
 
 /// The schema version every [`DetectionResult`] carries. Bump ONLY
 /// with a migration of the readers (pipeline, reports): old
@@ -232,6 +238,11 @@ impl DetectionTimings {
 pub struct DetectionResult {
     /// Schema version — must equal [`DETECTION_SCHEMA_VERSION`].
     pub schema_version: u32,
+    /// Engine version string ([`ENGINE_VERSION`], P2-087): every
+    /// detection report carries the engine that produced it, so a
+    /// `detections.json` is always traceable to its build for
+    /// support/debug (FR-D-06 — determinism is per model version).
+    pub engine_version: String,
     /// Decoded-image width in pixels (ADR-0085 — detectors see
     /// post-orientation pixels, so regions are decoded-space).
     pub image_width: u32,
@@ -258,7 +269,8 @@ pub struct DetectionResult {
 }
 
 impl DetectionResult {
-    /// Build a result stamped with the current schema version.
+    /// Build a result stamped with the current schema version
+    /// and engine version.
     pub fn new(
         image_width: u32,
         image_height: u32,
@@ -270,6 +282,7 @@ impl DetectionResult {
     ) -> Self {
         Self {
             schema_version: DETECTION_SCHEMA_VERSION,
+            engine_version: ENGINE_VERSION.to_string(),
             image_width,
             image_height,
             regions,
@@ -280,7 +293,7 @@ impl DetectionResult {
         }
     }
 
-    /// Fail-closed validation: version, image dims (1..=8000 per
+    /// Fail-closed validation: version, engine version, image dims (1..=8000 per
     /// side, <= 64 MP total — the P2-006 cap), every region,
     /// pack version, model versions, thresholds, timings.
     pub fn validate(&self) -> Result<(), DetectionError> {
@@ -288,6 +301,11 @@ impl DetectionResult {
             return Err(DetectionError::UnknownSchemaVersion(u64::from(
                 self.schema_version,
             )));
+        }
+        if self.engine_version.is_empty() {
+            return Err(DetectionError::InvalidResult(
+                "engine_version must not be empty".to_string(),
+            ));
         }
         if self.image_width == 0
             || self.image_width > MAX_REGION_DIMENSION
@@ -336,8 +354,9 @@ impl DetectionResult {
     }
 
     /// Serialize to the exact JSON the schema pins (field order:
-    /// `schema_version`, `image_width`, `image_height`, `regions`,
-    /// `pack_version`, `model_versions`, `thresholds`, `timings`).
+    /// `schema_version`, `engine_version`, `image_width`,
+    /// `image_height`, `regions`, `pack_version`, `model_versions`,
+    /// `thresholds`, `timings`).
     pub fn to_json(&self) -> String {
         // Infallible in practice: every field is a serde type with no
         // custom serializer, so `to_string` cannot fail on a value
@@ -475,11 +494,34 @@ mod tests {
         let json = result().to_json();
         assert_eq!(
             json,
-            r#"{"schema_version":1,"image_width":100,"image_height":80,"regions":[{"shape":{"type":"box","x":10,"y":20,"width":30,"height":40},"kind":"template","confidence":0.97,"source_model":"template-pack-prod-1"},{"shape":{"type":"box","x":0,"y":0,"width":12,"height":8},"kind":"text","confidence":0.82,"source_model":"pp-ocrv5-mobile-det"}],"pack_version":1,"model_versions":{"dbnet-det-v2":"1"},"thresholds":{"match_thresholds":{"badge-ai-generated":0.8},"text_bin_thresh":0.3,"text_box_thresh":0.5,"text_unclip_ratio":2.0,"overlay_threshold":0.3},"timings":{"match_ms":40,"text_detect_ms":320,"overlay_ms":5,"total_ms":365}}"#
+            r#"{"schema_version":1,"engine_version":"engine-0.1.0","image_width":100,"image_height":80,"regions":[{"shape":{"type":"box","x":10,"y":20,"width":30,"height":40},"kind":"template","confidence":0.97,"source_model":"template-pack-prod-1"},{"shape":{"type":"box","x":0,"y":0,"width":12,"height":8},"kind":"text","confidence":0.82,"source_model":"pp-ocrv5-mobile-det"}],"pack_version":1,"model_versions":{"dbnet-det-v2":"1"},"thresholds":{"match_thresholds":{"badge-ai-generated":0.8},"text_bin_thresh":0.3,"text_box_thresh":0.5,"text_unclip_ratio":2.0,"overlay_threshold":0.3},"timings":{"match_ms":40,"text_detect_ms":320,"overlay_ms":5,"total_ms":365}}"#
         );
         let back = DetectionResult::from_json(&json).expect("roundtrip parses");
         assert_eq!(back, result());
         back.validate().expect("roundtripped result validates");
+    }
+
+    #[test]
+    fn engine_version_stamped() {
+        // P2-087: every result carries the engine that produced it.
+        assert_eq!(result().engine_version, ENGINE_VERSION);
+        assert_eq!(ENGINE_VERSION, "engine-0.1.0");
+        assert_eq!(result().to_value()["engine_version"], "engine-0.1.0");
+    }
+
+    #[test]
+    fn empty_engine_version_rejected() {
+        let mut bad = result();
+        bad.engine_version = String::new();
+        assert!(matches!(
+            bad.validate(),
+            Err(DetectionError::InvalidResult(_))
+        ));
+        let json = r#"{"schema_version":1,"engine_version":"","image_width":100,"image_height":80,"regions":[],"model_versions":{},"thresholds":{"match_thresholds":{}},"timings":{"total_ms":0}}"#;
+        assert!(matches!(
+            DetectionResult::from_json(json),
+            Err(DetectionError::InvalidResult(_))
+        ));
     }
 
     #[test]
@@ -564,7 +606,7 @@ mod tests {
             bad.validate(),
             Err(DetectionError::InvalidResult(_))
         ));
-        let json = r#"{"schema_version":1,"image_width":100,"image_height":80,"regions":[],"pack_version":0,"model_versions":{},"thresholds":{"match_thresholds":{}},"timings":{"total_ms":0}}"#;
+        let json = r#"{"schema_version":1,"engine_version":"engine-0.1.0","image_width":100,"image_height":80,"regions":[],"pack_version":0,"model_versions":{},"thresholds":{"match_thresholds":{}},"timings":{"total_ms":0}}"#;
         assert!(matches!(
             DetectionResult::from_json(json),
             Err(DetectionError::InvalidResult(_))
@@ -647,7 +689,7 @@ mod tests {
         }
         // from_json rejects an out-of-range threshold too (the
         // CI-FAIL-040 lesson: parse must validate).
-        let json = r#"{"schema_version":1,"image_width":100,"image_height":80,"regions":[],"model_versions":{},"thresholds":{"match_thresholds":{},"text_bin_thresh":1.5},"timings":{"total_ms":0}}"#;
+        let json = r#"{"schema_version":1,"engine_version":"engine-0.1.0","image_width":100,"image_height":80,"regions":[],"model_versions":{},"thresholds":{"match_thresholds":{},"text_bin_thresh":1.5},"timings":{"total_ms":0}}"#;
         assert!(matches!(
             DetectionResult::from_json(json),
             Err(DetectionError::InvalidThresholds(_))
@@ -675,7 +717,7 @@ mod tests {
         };
         ok.validate().expect("stage equal to total is valid");
         // from_json rejects it too.
-        let json = r#"{"schema_version":1,"image_width":100,"image_height":80,"regions":[],"model_versions":{},"thresholds":{"match_thresholds":{}},"timings":{"match_ms":500,"total_ms":100}}"#;
+        let json = r#"{"schema_version":1,"engine_version":"engine-0.1.0","image_width":100,"image_height":80,"regions":[],"model_versions":{},"thresholds":{"match_thresholds":{}},"timings":{"match_ms":500,"total_ms":100}}"#;
         assert!(matches!(
             DetectionResult::from_json(json),
             Err(DetectionError::InvalidTimings(_))

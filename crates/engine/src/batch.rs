@@ -390,7 +390,13 @@ fn regions_from_matches(pack: &TemplatePack, matches: &[Match]) -> Vec<Region> {
 /// exactly like a model that reports no version at all (ADR-0101).
 /// Whether a model ran is shown by its stage's thresholds and
 /// timings, never by this map's absence.
-fn model_version_entry(detector: &(dyn TextDetector + Sync)) -> Option<(String, String)> {
+///
+/// Shared with the pipeline (P2-087): the pipeline's `detect_only`
+/// fills the same map from the same rule, so the two producers can
+/// never disagree about what counts as a version.
+pub(crate) fn model_version_entry(
+    detector: &(dyn TextDetector + Sync),
+) -> Option<(String, String)> {
     match detector.model_version() {
         Some(version) if version != i64::MAX => {
             Some((detector.model_id().to_string(), version.to_string()))

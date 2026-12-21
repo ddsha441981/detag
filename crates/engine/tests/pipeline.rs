@@ -12,7 +12,7 @@ use detag_engine::detect::PositionPriors;
 use detag_engine::encode::scan_metadata_presence;
 use detag_engine::intake::decode_image;
 use detag_engine::pipeline::{DefaultEngine, Engine, EngineError, EngineParams};
-use detag_engine::report::GateVerdict;
+use detag_engine::report::{GateVerdict, ENGINE_VERSION};
 use detag_engine::template_pack::TemplatePack;
 use image::{GrayImage, RgbImage};
 
@@ -239,6 +239,46 @@ fn dry_run_badge_fixture_no_pixel_change() {
         min_x <= 552 && max_x >= 312 && min_y <= 382 && max_y >= 322,
         "mask covers the badge box (bbox {min_x},{min_y}..{max_x},{max_y})"
     );
+}
+
+#[test]
+fn dry_run_and_report_carry_version_stamps() {
+    // P2-087: every report carries its engine + model versions —
+    // the dry-run detections, and the full run's quality report.
+    let input = fixture_bytes("badge-ai-generated-flat-light-corner.png");
+    let dry = engine()
+        .detect_only(&input, &EngineParams::default())
+        .expect("dry run detects the badge fixture");
+    assert_eq!(dry.detections.engine_version, ENGINE_VERSION);
+    assert_eq!(dry.detections.engine_version, "engine-0.1.0");
+    // Template-only engine: no text detector ran, so no model
+    // version entry is invented — absence means "unknown".
+    assert!(
+        dry.detections.model_versions.is_empty(),
+        "template-only run carries no model_versions entries, got {:?}",
+        dry.detections.model_versions
+    );
+    assert_eq!(dry.detections.pack_version, Some(1));
+    // The template region's provenance is the pack's canonical
+    // detector_id (same string the batch stamps).
+    assert!(
+        dry.detections
+            .regions
+            .iter()
+            .any(|r| r.source_model.as_deref() == Some("template-pack-prod-1")),
+        "a template region carries source_model template-pack-prod-1"
+    );
+
+    let full = engine()
+        .process(&input, &EngineParams::default())
+        .expect("full run processes the badge fixture");
+    assert_eq!(full.report.engine_version, ENGINE_VERSION);
+    assert_eq!(
+        full.report.models.template_pack.as_deref(),
+        Some("template-pack-prod-1"),
+        "the quality report stamps the pack that produced it"
+    );
+    full.report.validate().expect("stamped report validates");
 }
 
 #[test]

@@ -42,6 +42,7 @@ use detag_core::media::{sniff_media, MediaKind, HEAD_SNIFF_LEN, TAIL_SNIFF_LEN};
 use detag_engine::detect::PositionPriors;
 use detag_engine::intake::decode_image;
 use detag_engine::pipeline::{DefaultEngine, Engine, EngineParams};
+use detag_engine::report::ENGINE_VERSION;
 use detag_engine::template_pack::TemplatePack;
 use detag_engine::thresholds::{PSNR_FLOOR_DB, SSIM_FLOOR};
 use serde::{Deserialize, Serialize, Serializer};
@@ -137,6 +138,12 @@ struct Summary {
 
 #[derive(Debug, Serialize)]
 struct RunOutput {
+    /// Engine version stamp (P2-087): the engine that produced
+    /// this golden report, so a golden JSON is traceable to its
+    /// build for support/debug. The model versions for the run
+    /// are `detector_id` + `pack_version` below (template-only
+    /// run: the pack IS the detector model).
+    engine_version: String,
     detector_id: String,
     pack_version: u32,
     rows: Vec<Row>,
@@ -277,6 +284,7 @@ fn run() -> Result<RunOutput, String> {
         trips,
     };
     Ok(RunOutput {
+        engine_version: ENGINE_VERSION.to_string(),
         detector_id: manifest.detector_id,
         pack_version: manifest.pack_version,
         rows,
@@ -372,8 +380,8 @@ fn run_fixture(engine: &DefaultEngine, params: &EngineParams, file: &str, kind: 
 
 fn print_human(out: &RunOutput) {
     println!(
-        "golden: {} (pack v{}, {} fixtures)",
-        out.detector_id, out.pack_version, out.summary.total
+        "golden: {} (pack v{}, {} fixtures) — engine {}",
+        out.detector_id, out.pack_version, out.summary.total, out.engine_version
     );
     for row in &out.rows {
         let ssim = row
@@ -551,5 +559,29 @@ mod tests {
             json.contains(r#""psnr_db":null"#),
             "a missing metric must stay null, got: {json}"
         );
+    }
+
+    #[test]
+    fn run_output_carries_engine_version() {
+        // P2-087: the golden report stamps its engine + the model
+        // versions (detector_id + pack_version) that produced it.
+        let out = RunOutput {
+            engine_version: ENGINE_VERSION.to_string(),
+            detector_id: "template-pack-prod-1".to_string(),
+            pack_version: 1,
+            rows: vec![],
+            summary: Summary {
+                total: 0,
+                passed: 0,
+                failed: 0,
+                trips: vec![],
+            },
+        };
+        let value: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&out).expect("output serializes"))
+                .expect("output parses as JSON");
+        assert_eq!(value["engine_version"], "engine-0.1.0");
+        assert_eq!(value["detector_id"], "template-pack-prod-1");
+        assert_eq!(value["pack_version"], 1);
     }
 }

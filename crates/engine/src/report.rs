@@ -11,7 +11,7 @@
 //! (the ticket's "versioned" requirement — the policy example
 //! predates it), `engine_version` (`"engine-"` + the workspace
 //! version), `models` (the ADR-0098 report labels, NOT registry
-//! ids), `input` / `output` dims + formats, `metrics` (the P2-073
+//! ids — plus the template pack's `detector_id`, P2-087), `input` / `output` dims + formats, `metrics` (the P2-073
 //! complement pair + the P2-076 gate, `None` until it fills it),
 //! `encode` (the P2-067 `JpegEncodeReport` fields), `regions`
 //! (`{id, type, confidence, pixels}` per region), `retried`
@@ -85,6 +85,16 @@ pub struct ReportModels {
     pub detector: String,
     /// The inpainter's report label ([`REPORT_INPAINTER_LABEL`]).
     pub inpainter: String,
+    /// The template pack that produced the template regions, as
+    /// its [`detector_id`](crate::template_pack::TemplatePack::detector_id)
+    /// (e.g. `"template-pack-prod-1"`, P2-087): the pack version
+    /// is part of the report's provenance for support/debug
+    /// (FR-D-01 — versioned template pack). `None` on reports
+    /// built before P2-087 and on runs with no template pack —
+    /// the field is `skip_serializing_if`, so old JSON keeps
+    /// parsing (the additive-field precedent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_pack: Option<String>,
 }
 
 /// The input side of one report (quality policy §5).
@@ -300,7 +310,7 @@ impl QualityReport {
     }
 
     /// Fail-closed validation: version, non-empty version and
-    /// model labels, image dims (1..=8000 per side, <= 64 MP
+    /// model labels (template pack non-empty when present), image dims (1..=8000 per side, <= 64 MP
     /// total — the P2-006 cap), output dims == input dims
     /// (policy §1.2), every region, jpeg quality, metric
     /// finiteness.
@@ -324,6 +334,13 @@ impl QualityReport {
             return Err(ReportError::InvalidReport(
                 "models.inpainter must not be empty".to_string(),
             ));
+        }
+        if let Some(pack) = &self.models.template_pack {
+            if pack.is_empty() {
+                return Err(ReportError::InvalidReport(
+                    "models.template_pack must not be empty when present".to_string(),
+                ));
+            }
         }
         for (what, width, height) in [
             ("input", self.input.width, self.input.height),
@@ -526,6 +543,8 @@ mod tests {
             ReportModels {
                 detector: REPORT_DETECTOR_LABEL.to_string(),
                 inpainter: REPORT_INPAINTER_LABEL.to_string(),
+                // P2-087: the pack stamp rides in the models block.
+                template_pack: Some("template-pack-prod-1".to_string()),
             },
             ReportInput {
                 format: format_label(MediaKind::Jpeg).to_string(),
@@ -569,6 +588,7 @@ mod tests {
             ReportModels {
                 detector: REPORT_DETECTOR_LABEL.to_string(),
                 inpainter: REPORT_INPAINTER_LABEL.to_string(),
+                template_pack: None,
             },
             ReportInput {
                 format: format_label(MediaKind::Png).to_string(),
@@ -614,6 +634,7 @@ mod tests {
         assert_eq!(value["engine_version"], "engine-0.1.0");
         assert_eq!(value["models"]["detector"], "dbnet-det-v2");
         assert_eq!(value["models"]["inpainter"], "lama-fp16-v1");
+        assert_eq!(value["models"]["template_pack"], "template-pack-prod-1");
         assert_eq!(value["input"]["format"], "jpeg");
         assert_eq!(value["input"]["width"], 4032);
         assert_eq!(value["input"]["height"], 3024);
@@ -669,8 +690,34 @@ mod tests {
         assert!(value["metrics"].get("gate").is_none());
         assert!(value["encode"].get("color_mode").is_none());
         assert!(value["encode"].get("estimated_source_q").is_none());
+        // P2-087: a report with no pack stamp carries no key.
+        assert!(value["models"].get("template_pack").is_none());
         assert_eq!(value["regions"].as_array().unwrap().len(), 0);
         assert_eq!(value["determinism_seed"], 42);
+    }
+
+    #[test]
+    fn template_pack_stamp_roundtrips_and_validates() {
+        // P2-087: the stamp is provenance, not decoration — it
+        // round-trips through JSON and validates.
+        let report = full_report();
+        let back = QualityReport::from_json(&report.to_json()).expect("roundtrip parses");
+        assert_eq!(
+            back.models.template_pack.as_deref(),
+            Some("template-pack-prod-1")
+        );
+        // Empty when present is rejected.
+        let mut bad = full_report();
+        bad.models.template_pack = Some(String::new());
+        assert!(matches!(bad.validate(), Err(ReportError::InvalidReport(_))));
+        // Old JSON without the key still parses (additive field):
+        // the stamp is absent, never invented.
+        let old = report
+            .to_json()
+            .replace(r#","template_pack":"template-pack-prod-1""#, "");
+        let back = QualityReport::from_json(&old).expect("pre-P2-087 JSON parses");
+        assert_eq!(back.models.template_pack, None);
+        back.validate().expect("pre-P2-087 report validates");
     }
 
     #[test]
