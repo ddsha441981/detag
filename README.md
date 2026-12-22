@@ -15,12 +15,12 @@ quality gates, observability. Provenance marks (C2PA) are preserved by
 default; stripping them is a gated feature, and invisible-watermark
 (SynthID-class) removal is research-only — see the compliance doc.
 
-## Status (2026-12-18)
+## Status (2026-12-21)
 
-**v0.8.0** released 2026-12-18 (tag `v0.8.0`) — epic E2.7
-(Quality metrics) is 10/10 tickets done, COMPLETE, Phase 2
-at 80/102, 296/672 overall (Phase 0: 105/108, Phase 1: 111/111).
-2,069 tests green (`just verify`), CI pending on the merge push
+**v0.9.0** released 2026-12-21 (tag `v0.9.0`) — epic E2.8
+(Engine facade & CLI) is 9/9 tickets done, COMPLETE, Phase 2
+at 89/102, 305/672 overall (Phase 0: 105/108, Phase 1: 111/111).
+2,137 tests green (`just verify`), CI #220 green on the P2-089 push
 (driver pushes main + tag); Commits #197 stays red (lowercase merge
 subject, historical, not rewritten).
 
@@ -32,8 +32,8 @@ admin usage view + CSV export, reconciliation, abuse spike detection,
 support tooling (user view/lookup, quota grants, refund guidance,
 ticket notes), email preferences + 21-template matrix.
 
-Not built yet: the engine facade + CLI (Phase 2, E2.8 next —
-current ticket P2-081 Engine trait + pipeline) and the wiring of the
+Not built yet: hints + manual mode (Phase 2, E2.9 next —
+current ticket P2-091 Hint to mask conversion) and the wiring of the
 engine into jobs — job creation is a 501 stub, so no watermark can be
 removed through the API yet. No console (Phase 4), no video pipeline
 (Phase 3), nothing deployed.
@@ -96,6 +96,21 @@ calibration (candidate informational floor ≤ 0.01, tone blind spot
 stands), and the metrics doc (`docs/metrics.md` — math, complement
 rationale, anti-gaming) — library code so far, with no job caller
 yet (E2.8 facade / Phase 3 wiring).
+
+Live in E2.8: the `Engine` trait + pipeline (`Engine::process`
+returns {output, mask, report}; Detect/Plan/Inpaint/Encode/QC stage
+traits composable), dry-run mode (mask + detections only, no pixel
+edit), metadata_only mode (EXIF strip, C2PA preserve, pixels
+bit-exact), the `pf-engine` CLI (inspect, backend/tiles/dry-run
+flags, mask/report/result outputs), the CLI test suite (exit codes,
+report schema, determinism — two runs same hash), the golden
+regression runner (`just golden`, CI job on engine changes), engine
+version stamping (engine + model versions in every report),
+crash-safe temp management (per-job uuid temp dir, drop cleanup +
+boot sweep, disk budget guard), and the engine architecture doc
+(`docs/03-ARCHITECTURE/12-engine-architecture.md` — stage graph,
+extension points, determinism, failure contract) — library + CLI
+code so far, with no job caller yet (Phase 3 wiring).
 
 ## Known limitations (measured, 2026-12-07)
 
