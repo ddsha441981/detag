@@ -606,7 +606,7 @@
 
 ## E2.9 — Manual mode & hints (area: engine/hints)
 
-- [ ] **P2-090** — Hints API schema
+- [x] **P2-090** — Hints API schema
   - **Type:** feat · **Area:** engine/hints · **Est:** M · **Deps:** — · **Prio:** P1
   - **Spec:** hints [{type: box|polygon, coords[], label?}] validated (bounds, max 50); PF-2008 on invalid; documented in api-spec.
   - **AC:**
