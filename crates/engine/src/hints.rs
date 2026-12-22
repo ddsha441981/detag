@@ -27,11 +27,46 @@
 //! conversion is P2-091; no production caller exists yet (job
 //! creation is still the 501 stub), so nothing is wired into the
 //! pipeline here.
+//!
+//! # Hint → mask (P2-091, FR-D-03)
+//!
+//! [`hints_to_mask`] converts a validated hints list into the
+//! decoded-space binary mask the pipeline inpaints under:
+//!
+//! 1. The hints are validated against the ORIGINAL dims
+//!    ([`validate_hints`]) — a hint is drawn on the file as
+//!    stored, so it lives in original space (spaces.rs, ADR-0085).
+//! 2. Each hint's geometry is converted original → decoded with
+//!    the [`AppliedTransform`] `normalize_orientation` applied
+//!    ([`spaces::Box2::to_decoded`] / [`spaces::Pt::to_decoded`]);
+//!    a hint outside the original image fails closed instead of
+//!    being silently clipped (the P2-017 no-silent-clamp rule).
+//! 3. The decoded shapes are rasterized into one row-major
+//!    `Vec<bool>` ([`pipeline::rasterize_region`] — the same
+//!    box fill + even-odd scanline polygon the Plan stage uses,
+//!    so a hint and a detection of the same shape cover the same
+//!    pixels); overlapping hints union (OR), they never erase.
+//! 4. The mask is dilated by the policy radius (LInf square,
+//!    [`morphology::dilate_mask`]) — the caller passes the
+//!    radius, and the policy default is
+//!    `MorphologyConfig::default().dilate_radius` (2 px, ADR-0081:
+//!    the metric-fairness band). Radius 0 skips the dilation.
+//!
+//! The result is the same mask form the morphology / feather /
+//! Plan stages speak, so it round-trips through the P2-012 RLE
+//! codec unchanged. No production caller yet — the merge that
+//! consumes this mask is P2-092, and job creation is still the
+//! 501 stub — so like P2-090 this ticket ships the conversion +
+//! its proof and no fake caller was invented to hide that.
 
 use detag_core::error::AppError;
 use serde::{Deserialize, Serialize};
 
-use crate::region::RegionShape;
+use crate::morphology::{dilate_mask, MorphologyError};
+use crate::orientation::AppliedTransform;
+use crate::pipeline::rasterize_region;
+use crate::region::{Point, RegionShape, MAX_REGION_DIMENSION, MAX_REGION_PIXELS};
+use crate::spaces::{Box2, Decoded, Original, Pt, SpaceError};
 
 /// Maximum hints per request (spec: max 50).
 pub const MAX_HINTS: usize = 50;
@@ -230,6 +265,131 @@ pub fn validate_hints(
     Ok(())
 }
 
+/// Why a hint → mask conversion failed. No panics: every
+/// rejection is a value. (No `Clone`: the wrapped [`SpaceError`]
+/// and [`MorphologyError`] do not derive it, and this error is
+/// never cloned — `PartialEq` is what the tests need.)
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum HintMaskError {
+    /// A hint failed validation against the original dims.
+    #[error("hint validation failed: {0}")]
+    InvalidHints(#[from] HintError),
+    /// The original or decoded dims are outside the P2-006 caps
+    /// (1..=8000 per side, <= 64 MP) — checked BEFORE any mask
+    /// allocation, so a bogus dim can never reserve gigabytes.
+    #[error("mask dims {0}x{1} are outside 1..=8000 per side or exceed 64 MP")]
+    InvalidDims(u32, u32),
+    /// A hint's geometry lies outside the original image, so the
+    /// original → decoded conversion cannot run (fail closed, no
+    /// silent clamp — the P2-017 rule).
+    #[error("hint geometry is outside the image: {0}")]
+    OutsideImage(#[from] SpaceError),
+    /// The policy dilation failed (radius over the cap).
+    #[error("mask dilation failed: {0}")]
+    Morphology(#[from] MorphologyError),
+    /// Rasterization failed — unreachable for a validated hint
+    /// (the converted shape is inside the decoded image by
+    /// construction), kept as a typed error so the conversion
+    /// never panics on a shape the rasterizer rejects.
+    #[error("hint rasterization failed: {0}")]
+    Rasterize(String),
+}
+
+/// Fail-closed dims check against the P2-006 caps (shared with
+/// the RLE codec and the morphology ops, so the three can never
+/// disagree about what "in bounds" means).
+fn check_dims(width: u32, height: u32) -> Result<(), HintMaskError> {
+    if width == 0 || width > MAX_REGION_DIMENSION || height == 0 || height > MAX_REGION_DIMENSION {
+        return Err(HintMaskError::InvalidDims(width, height));
+    }
+    if u64::from(width) * u64::from(height) > MAX_REGION_PIXELS {
+        return Err(HintMaskError::InvalidDims(width, height));
+    }
+    Ok(())
+}
+
+/// Convert one validated hint from original space into the
+/// decoded-space [`RegionShape`] it covers: a box maps as a box
+/// ([`Box2::to_decoded`]), a polygon maps point by point
+/// ([`Pt::to_decoded`]) — both through the same
+/// [`AppliedTransform`] the intake applied, so a rotated JPEG's
+/// hint lands on the rotated pixels, never on the stored ones.
+fn hint_to_decoded_shape(
+    hint: &Hint,
+    transform: AppliedTransform,
+    orig_width: u32,
+    orig_height: u32,
+) -> Result<RegionShape, HintMaskError> {
+    match hint {
+        Hint::Box { coords, .. } => {
+            let [x, y, width, height] = *coords;
+            let decoded: Box2<Decoded> = Box2::<Original>::new(x, y, width, height)?.to_decoded(
+                transform,
+                orig_width,
+                orig_height,
+            )?;
+            Ok(RegionShape::Box {
+                x: decoded.x,
+                y: decoded.y,
+                width: decoded.width,
+                height: decoded.height,
+            })
+        }
+        Hint::Polygon { coords, .. } => {
+            let mut points = Vec::with_capacity(coords.len());
+            for &[x, y] in coords {
+                let p = Pt::<Original>::new(x, y).to_decoded(transform, orig_width, orig_height)?;
+                points.push(Point { x: p.x, y: p.y });
+            }
+            Ok(RegionShape::Polygon { points })
+        }
+    }
+}
+
+/// Convert validated hints into the decoded-space binary mask
+/// (`true` = remove), row-major over `decoded_width ×
+/// decoded_height`, dilated by `dilate_radius` (LInf square).
+///
+/// The hints live in ORIGINAL space (drawn on the file as
+/// stored); `transform` is the [`AppliedTransform`]
+/// `normalize_orientation` applied, `orig_width`/`orig_height`
+/// the stored dims, `decoded_width`/`decoded_height` the
+/// post-normalization dims (swapped for EXIF 5–8). Validation
+/// runs against the ORIGINAL dims first, so a hint outside the
+/// stored image is a [`HintError`], never a conversion surprise;
+/// the conversion then fails closed on any geometry the transform
+/// cannot place ([`HintMaskError::OutsideImage`]).
+///
+/// An empty hints list is an empty mask — and dilation keeps it
+/// empty (the morphology short-circuit), so manual mode with no
+/// hints inpaints nothing. Overlapping hints union; the label
+/// never affects the mask (P2-090). The policy dilation radius
+/// is `MorphologyConfig::default().dilate_radius` (2 px,
+/// ADR-0081); pass `0` to skip dilation.
+pub fn hints_to_mask(
+    hints: &[Hint],
+    transform: AppliedTransform,
+    orig_width: u32,
+    orig_height: u32,
+    decoded_width: u32,
+    decoded_height: u32,
+    dilate_radius: u8,
+) -> Result<Vec<bool>, HintMaskError> {
+    check_dims(orig_width, orig_height)?;
+    check_dims(decoded_width, decoded_height)?;
+    validate_hints(hints, orig_width, orig_height)?;
+    let mut mask = vec![false; decoded_width as usize * decoded_height as usize];
+    for hint in hints {
+        let shape = hint_to_decoded_shape(hint, transform, orig_width, orig_height)?;
+        rasterize_region(&shape, decoded_width, decoded_height, &mut mask)
+            .map_err(|e| HintMaskError::Rasterize(e.to_string()))?;
+    }
+    if dilate_radius > 0 {
+        mask = dilate_mask(&mask, decoded_width, decoded_height, dilate_radius)?;
+    }
+    Ok(mask)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,5 +572,268 @@ mod tests {
                 ]
             }
         );
+    }
+
+    // --- P2-091: hint → mask conversion (golden pixels) ----------
+
+    use crate::morphology::{MorphologyConfig, MAX_MORPH_RADIUS};
+    use crate::rle::{decode_rle, encode_rle};
+
+    /// Render a mask as rows of `#`/`.`, for readable golden
+    /// failures (the morphology.rs precedent).
+    fn show(mask: &[bool], width: u32) -> String {
+        mask.chunks(width as usize)
+            .map(|row| {
+                row.iter()
+                    .map(|&p| if p { '#' } else { '.' })
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Identity transform, decoded dims == original dims.
+    fn mask_identity(hints: &[Hint], width: u32, height: u32, dilate: u8) -> Vec<bool> {
+        hints_to_mask(
+            hints,
+            AppliedTransform::Identity,
+            width,
+            height,
+            width,
+            height,
+            dilate,
+        )
+        .expect("identity conversion converts")
+    }
+
+    #[test]
+    fn box_rasterizes_exact_golden_radius_0() {
+        // Box (1,1,2,2) on 8x6 fills exactly its rect — the AC's
+        // golden pixels, no dilation.
+        let mask = mask_identity(&[box_hint(1, 1, 2, 2)], 8, 6, 0);
+        assert_eq!(
+            show(&mask, 8),
+            ["........", ".##.....", ".##.....", "........", "........", "........",].join("\n")
+        );
+    }
+
+    #[test]
+    fn box_dilated_by_policy_radius_golden() {
+        // The same box dilated by the policy radius
+        // (MorphologyConfig default, 2 px — ADR-0081) grows 2 px
+        // in every direction (LInf square), clipped to the image.
+        let radius = MorphologyConfig::default().dilate_radius;
+        assert_eq!(radius, 2, "the policy radius is 2 px");
+        let mask = mask_identity(&[box_hint(1, 1, 2, 2)], 8, 6, radius);
+        assert_eq!(
+            show(&mask, 8),
+            ["#####...", "#####...", "#####...", "#####...", "#####...", "........",].join("\n")
+        );
+    }
+
+    #[test]
+    fn polygon_rectangle_golden_pins_centre_rule() {
+        // A polygon through pixel CENTRES (1,1),(3,1),(3,3),(1,3)
+        // fills the pixel centres strictly inside: rows 1-3,
+        // cols 2-3 — NOT the box (1,1,2,2) fill. The scanline
+        // rule (pipeline::rasterize_polygon) includes the top and
+        // bottom vertex rows, so the polygon is one row taller
+        // and one column right of the box with the same vertices.
+        // This golden pins that the hint path reuses the Plan
+        // stage's rasterizer instead of inventing its own.
+        let mask = mask_identity(&[poly_hint(&[[1, 1], [3, 1], [3, 3], [1, 3]])], 8, 6, 0);
+        assert_eq!(
+            show(&mask, 8),
+            ["........", "..##....", "..##....", "..##....", "........", "........",].join("\n")
+        );
+    }
+
+    #[test]
+    fn polygon_triangle_golden() {
+        // Right triangle (1,1),(5,1),(1,5) on 8x6: the even-odd
+        // scanline fill shrinks one pixel per row down the
+        // hypotenuse (hand-computed from rasterize_polygon: row
+        // y fills ceil(x_left)..=floor(x_right) on the centre
+        // line yc = y + 0.5).
+        let mask = mask_identity(&[poly_hint(&[[1, 1], [5, 1], [1, 5]])], 8, 6, 0);
+        assert_eq!(
+            show(&mask, 8),
+            ["........", "..####..", "..###...", "..##....", "..#.....", "........",].join("\n")
+        );
+    }
+
+    #[test]
+    fn union_of_two_overlapping_hints() {
+        // Overlapping hints OR — the second hint never erases the
+        // first's pixels.
+        let mask = mask_identity(&[box_hint(0, 0, 2, 2), box_hint(1, 1, 2, 2)], 4, 4, 0);
+        assert_eq!(show(&mask, 4), ["##..", "###.", ".##.", "...."].join("\n"));
+    }
+
+    #[test]
+    fn dilation_clips_at_image_edge() {
+        // A 1 px box in the corner dilated by 2 stays inside the
+        // image — the structuring element is clipped, never
+        // wrapped or extended past the edge.
+        let mask = mask_identity(&[box_hint(0, 0, 1, 1)], 5, 5, 2);
+        assert_eq!(
+            show(&mask, 5),
+            ["###..", "###..", "###..", ".....", "....."].join("\n")
+        );
+    }
+
+    #[test]
+    fn empty_hints_is_empty_mask_even_dilated() {
+        // Manual mode with no hints is an empty mask, not an
+        // error — and dilation keeps it empty (the morphology
+        // short-circuit: dilating nothing inpaints nothing).
+        let mask = mask_identity(&[], 4, 4, 2);
+        assert!(mask.iter().all(|&p| !p));
+        assert_eq!(mask.len(), 16);
+    }
+
+    #[test]
+    fn flip_horizontal_maps_box() {
+        // FlipHorizontal (EXIF 2) on 8x6: (x, y) -> (W-1-x, y),
+        // so box (1,1,2,2) lands at x = 5..7, y = 1..3.
+        let mask = hints_to_mask(
+            &[box_hint(1, 1, 2, 2)],
+            AppliedTransform::FlipHorizontal,
+            8,
+            6,
+            8,
+            6,
+            0,
+        )
+        .expect("flip converts");
+        assert_eq!(
+            show(&mask, 8),
+            ["........", ".....##.", ".....##.", "........", "........", "........",].join("\n")
+        );
+    }
+
+    #[test]
+    fn rotate90_maps_box_to_decoded_space() {
+        // EXIF 6 (rotate 90° CW) on a 6x4 original: the decoded
+        // image is 4x6, and (x, y) -> (H-1-y, x). Box (0,0,2,1)
+        // maps to decoded x = 3, y = 0..2, w = 1, h = 2 — the
+        // dim swap is the conversion, not a silent rescale.
+        let mask = hints_to_mask(
+            &[box_hint(0, 0, 2, 1)],
+            AppliedTransform::Rotate90,
+            6,
+            4,
+            4,
+            6,
+            0,
+        )
+        .expect("rotate90 converts");
+        assert_eq!(
+            show(&mask, 4),
+            ["...#", "...#", "....", "....", "....", "...."].join("\n")
+        );
+    }
+
+    #[test]
+    fn rotate90_maps_polygon_points() {
+        // The same EXIF 6 map, point by point: triangle
+        // (0,0),(2,0),(0,2) becomes (3,0),(3,2),(1,0) in the
+        // 4x6 decoded space, and the scanline fill follows the
+        // mapped vertices.
+        let mask = hints_to_mask(
+            &[poly_hint(&[[0, 0], [2, 0], [0, 2]])],
+            AppliedTransform::Rotate90,
+            6,
+            4,
+            4,
+            6,
+            0,
+        )
+        .expect("rotate90 converts");
+        assert_eq!(
+            show(&mask, 4),
+            ["..##", "...#", "....", "....", "....", "...."].join("\n")
+        );
+    }
+
+    #[test]
+    fn hint_outside_original_dims_fails() {
+        // Validation runs against the ORIGINAL dims first: a box
+        // past the stored edge is a HintError, never a
+        // conversion surprise.
+        let err = hints_to_mask(
+            &[box_hint(5, 0, 2, 1)],
+            AppliedTransform::Identity,
+            6,
+            4,
+            6,
+            4,
+            0,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            HintMaskError::InvalidHints(HintError::BoxOutOfBounds {
+                index: 0,
+                x: 5,
+                y: 0,
+                width: 2,
+                height: 1,
+                image_width: 6,
+                image_height: 4,
+            })
+        );
+    }
+
+    #[test]
+    fn too_many_hints_fails() {
+        let hints: Vec<Hint> = (0..51).map(|i| box_hint(i % 6, 0, 1, 1)).collect();
+        let err = hints_to_mask(&hints, AppliedTransform::Identity, 6, 4, 6, 4, 0).unwrap_err();
+        assert_eq!(
+            err,
+            HintMaskError::InvalidHints(HintError::TooManyHints { got: 51 })
+        );
+    }
+
+    #[test]
+    fn invalid_decoded_dims_fail_closed() {
+        // Dims are checked BEFORE any mask allocation: zero or
+        // over-cap dims fail, so a bogus dim can never reserve
+        // gigabytes.
+        for (w, h) in [(0, 4), (4, 0), (8001, 4), (4, 8001)] {
+            let err = hints_to_mask(&[], AppliedTransform::Identity, 6, 4, w, h, 0).unwrap_err();
+            assert_eq!(err, HintMaskError::InvalidDims(w, h), "dims {w}x{h}");
+        }
+    }
+
+    #[test]
+    fn radius_above_cap_fails() {
+        let err = hints_to_mask(
+            &[box_hint(0, 0, 1, 1)],
+            AppliedTransform::Identity,
+            4,
+            4,
+            4,
+            4,
+            65,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            HintMaskError::Morphology(MorphologyError::RadiusTooLarge(65, MAX_MORPH_RADIUS))
+        );
+    }
+
+    #[test]
+    fn mask_rle_roundtrips_canonical() {
+        // The mask speaks the P2-012 wire form: the box (1,1,2,2)
+        // mask encodes to the canonical runs [9,2,6,2,29]
+        // (row-major: 9 bg, 2 fg, 6 bg, 2 fg, 29 bg = 48 px) and
+        // decodes back bit-for-bit — the form P2-092's merge and
+        // the RegionSet path consume.
+        let mask = mask_identity(&[box_hint(1, 1, 2, 2)], 8, 6, 0);
+        let runs = encode_rle(&mask, 8, 6).expect("encodes");
+        assert_eq!(runs, vec![9, 2, 6, 2, 29]);
+        assert_eq!(decode_rle(&runs, 8, 6).expect("decodes"), mask);
     }
 }

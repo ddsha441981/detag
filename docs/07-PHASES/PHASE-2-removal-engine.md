@@ -612,11 +612,11 @@
   - **AC:**
     - [ ] validation tested
 
-- [ ] **P2-091** — Hint to mask conversion
+- [x] **P2-091** — Hint to mask conversion
   - **Type:** feat · **Area:** engine/hints · **Est:** M · **Deps:** P2-090 · **Prio:** P1
   - **Spec:** Rasterize boxes/polygons to mask with policy dilation; coordinate-space conversions enforced (E2.2-7).
   - **AC:**
-    - [ ] rasterization golden pixels
+    - [x] rasterization golden pixels
 
 - [ ] **P2-092** — Auto + manual merge
   - **Type:** feat · **Area:** engine/hints · **Est:** M · **Deps:** P2-091 · **Prio:** P1
