@@ -8,8 +8,7 @@ use detag_core::shutdown::{shutdown_signal, SHUTDOWN_TIMEOUT};
 use detag_core::telemetry::{init_tracing, shutdown_telemetry};
 use detag_engine::registry::models_health;
 use std::net::SocketAddr;
-use std::sync::Arc;
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 #[tokio::main]
 async fn main() {
@@ -22,6 +21,28 @@ async fn main() {
     init_tracing(&settings, "detag-api");
     // Unknown PF_FEATURE_* flags warn (a typo must not silently do nothing).
     warn_unknown_feature_flags();
+    // One signal listener, shared by both servers (FLAKY-013): it is
+    // spawned HERE, before the slow boot work (models_health takes
+    // ~5-15 s in a debug build), not next to the servers — tokio
+    // installs the SIGTERM/SIGINT handlers when the spawned task is
+    // first polled, so a SIGTERM arriving during boot used to kill
+    // the process with its default disposition (exit 143) instead
+    // of draining cleanly. The metrics test hit this three times:
+    // its healthz poll was answered by a foreign api while its own
+    // child was still booting, and its SIGTERM landed before the
+    // handler existed. Spawning the listener first closes that
+    // window: any SIGTERM after process start is captured.
+    // The notification is a `watch` channel, not a `Notify`: a
+    // `Notify::notify_waiters` sent while main is still booting
+    // (no waiter registered yet) is LOST — the process would
+    // ignore the SIGTERM and run forever. A watch channel holds
+    // the value, so a signal that arrives during boot is still
+    // seen by the servers and the drain below once they start.
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = shutdown_tx.send(true);
+    });
     let metrics = Metrics::new();
     // The state (P0-063): pool + redis pool + storage + settings +
     // clock. Construction is lazy where it can be (a down Postgres
@@ -61,18 +82,12 @@ async fn main() {
     tracing::info!(addr = %metrics_addr, "metrics listening");
     let metrics_listener = tokio::net::TcpListener::bind(metrics_addr).await.unwrap();
 
-    // One signal listener, shared by both servers: on SIGTERM/SIGINT
-    // both stop accepting and drain in-flight requests.
-    let shutdown = Arc::new(Notify::new());
-    {
-        let shutdown = Arc::clone(&shutdown);
-        tokio::spawn(async move {
-            shutdown_signal().await;
-            shutdown.notify_waiters();
-        });
-    }
-    let wait_shutdown = |shutdown: Arc<Notify>| async move {
-        shutdown.notified().await;
+    // A `watch` receiver: `wait_for` returns at once if the signal
+    // already arrived (even during boot, before this closure existed);
+    // if the sender is gone it errors and the drain still proceeds
+    // (fail-open to shutdown, never hang).
+    let wait_shutdown = |mut shutdown_rx: watch::Receiver<bool>| async move {
+        let _ = shutdown_rx.wait_for(|shutdown| *shutdown).await;
     };
     // Graceful shutdown (P0-023, fixed P0-090): SHUTDOWN_TIMEOUT
     // bounds only the drain AFTER the signal. It used to wrap the
@@ -92,9 +107,9 @@ async fn main() {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(wait_shutdown(Arc::clone(&shutdown)));
+    .with_graceful_shutdown(wait_shutdown(shutdown_rx.clone()));
     let metrics_server = axum::serve(metrics_listener, metrics_router(metrics))
-        .with_graceful_shutdown(wait_shutdown(Arc::clone(&shutdown)));
+        .with_graceful_shutdown(wait_shutdown(shutdown_rx.clone()));
     let mut servers = tokio::spawn(async move { tokio::join!(api_server, metrics_server) });
     enum End {
         Clean,
@@ -102,8 +117,9 @@ async fn main() {
         TaskFailed(tokio::task::JoinError),
         DrainTimeout,
     }
+    let mut shutdown_wait = shutdown_rx.clone();
     let end = tokio::select! {
-        _ = shutdown.notified() => {
+        _ = async { let _ = shutdown_wait.wait_for(|shutdown| *shutdown).await; } => {
             // Signal arrived: the servers are draining; bound it.
             match tokio::time::timeout(SHUTDOWN_TIMEOUT, servers).await {
                 Ok(Ok((Ok(()), Ok(())))) => End::Clean,

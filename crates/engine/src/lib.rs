@@ -17,6 +17,7 @@ pub mod feather;
 pub mod gate;
 pub mod guards;
 pub mod hash;
+pub mod hints;
 pub mod hires;
 pub mod icc;
 pub mod inpaint;

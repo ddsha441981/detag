@@ -716,6 +716,19 @@ test (`migration_purge_cascade_triggers.rs`).
 | GET | `/v1/jobs/{id}/result` | signed output URL + report + artifacts list (detect_only: mask URL + detections) |
 | GET | `/v1/jobs/{id}/report` | quality report JSON standalone |
 
+#### Hints (`POST /v1/jobs` body, `hints[]` — P2-090, FR-D-03 / FR-J-01)
+
+```json
+{ "type": "box", "coords": [10, 20, 120, 40], "label": "logo" }
+{ "type": "polygon", "coords": [[10, 20], [130, 20], [130, 60], [10, 60]] }
+```
+
+- `box`: `coords` is exactly `[x, y, width, height]` in pixels; `width` / `height` are `>= 1`; `x + width <= image_width`, `y + height <= image_height`.
+- `polygon`: `coords` is `[[x, y], ...]`, at least 3 points; every point inside the image (`x < width`, `y < height`); no duplicated closing point.
+- `label`: optional, at most 128 chars; a UI annotation only, never affects the mask.
+- At most 50 hints per request; an empty list is valid (manual mode with no hints is an empty mask).
+- Any violation is **400 `PF-2008`** (`invalid_hints`). Unknown `type` is rejected; unknown fields are ignored. Hints are merged with automatic detections in `manual` mode (hint precedence); the hint → mask conversion is P2-091. Schema + validation: `crates/engine/src/hints.rs` (`Hint`, `validate_hints`).
+
 ### Billing
 | Method | Path | Notes |
 | --- | --- | --- |

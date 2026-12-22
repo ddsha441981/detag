@@ -134,6 +134,12 @@ async fn main() {
     // One signal listener, shared by the monitor, the metrics
     // server and the heartbeat loop (the api's pattern, P0-023):
     // on SIGTERM/SIGINT all three stop together.
+    // (FLAKY-013 note: the api moved its listener before its slow
+    // boot work AND switched to a watch channel, because a Notify
+    // sent during boot is lost. The worker keeps the original
+    // shape — its shutdown tests pass and no worker test hits the
+    // boot-time SIGTERM window; the same two-part fix applies here
+    // if one ever does.)
     let shutdown = Arc::new(Notify::new());
     {
         let shutdown = Arc::clone(&shutdown);
