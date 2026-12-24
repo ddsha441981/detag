@@ -618,11 +618,11 @@
   - **AC:**
     - [x] rasterization golden pixels
 
-- [ ] **P2-092** — Auto + manual merge
+- [x] **P2-092** — Auto + manual merge
   - **Type:** feat · **Area:** engine/hints · **Est:** M · **Deps:** P2-091 · **Prio:** P1
   - **Spec:** manual = hints only; auto = detections only; union mode with hints precedence; mode mapping documented.
   - **AC:**
-    - [ ] merge precedence tested
+    - [x] merge precedence tested
 
 - [ ] **P2-093** — Hint validation UX contract
   - **Type:** feat · **Area:** engine/hints · **Est:** S · **Deps:** P2-092 · **Prio:** P1

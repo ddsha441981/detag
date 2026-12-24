@@ -54,10 +54,10 @@
 //!
 //! The result is the same mask form the morphology / feather /
 //! Plan stages speak, so it round-trips through the P2-012 RLE
-//! codec unchanged. No production caller yet — the merge that
-//! consumes this mask is P2-092, and job creation is still the
-//! 501 stub — so like P2-090 this ticket ships the conversion +
-//! its proof and no fake caller was invented to hide that.
+//! codec unchanged. The merge that consumes this mask is P2-092
+//! (`crate::merge` — the pipeline's `prepare` OR-s it with the
+//! detection mask per mode); job creation is still the 501 stub,
+//! so the engine is the only caller so far.
 
 use detag_core::error::AppError;
 use serde::{Deserialize, Serialize};
@@ -65,7 +65,9 @@ use serde::{Deserialize, Serialize};
 use crate::morphology::{dilate_mask, MorphologyError};
 use crate::orientation::AppliedTransform;
 use crate::pipeline::rasterize_region;
-use crate::region::{Point, RegionShape, MAX_REGION_DIMENSION, MAX_REGION_PIXELS};
+use crate::region::{
+    Point, Region, RegionKind, RegionShape, MAX_REGION_DIMENSION, MAX_REGION_PIXELS,
+};
 use crate::spaces::{Box2, Decoded, Original, Pt, SpaceError};
 
 /// Maximum hints per request (spec: max 50).
@@ -306,6 +308,30 @@ fn check_dims(width: u32, height: u32) -> Result<(), HintMaskError> {
         return Err(HintMaskError::InvalidDims(width, height));
     }
     Ok(())
+}
+
+/// Convert one validated hint into the decoded-space [`Region`]
+/// it covers (P2-092, FR-D-03): the same original → decoded
+/// conversion [`hints_to_mask`] uses, as a region instead of mask
+/// pixels — so the merge (`crate::merge`) can rank a hint against
+/// detections by precedence. The region carries `kind: Hint`,
+/// confidence `1.0` (the user stated it, the model did not guess
+/// it) and no source model. The caller validates first
+/// ([`validate_hints`]); a hint the transform cannot place fails
+/// closed here, never silently clipped.
+pub fn hint_to_region(
+    hint: &Hint,
+    transform: AppliedTransform,
+    orig_width: u32,
+    orig_height: u32,
+) -> Result<Region, HintMaskError> {
+    let shape = hint_to_decoded_shape(hint, transform, orig_width, orig_height)?;
+    Ok(Region {
+        shape,
+        kind: RegionKind::Hint,
+        confidence: 1.0,
+        source_model: None,
+    })
 }
 
 /// Convert one validated hint from original space into the

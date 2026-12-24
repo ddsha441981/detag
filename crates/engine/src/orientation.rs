@@ -103,6 +103,16 @@ impl AppliedTransform {
             Self::Rotate270 => "rotate-270-cw",
         }
     }
+
+    /// True when the transform swaps the image axes — the
+    /// 90-degree family (EXIF 5–8): the decoded dims are the
+    /// stored dims swapped (P2-092, ADR-0153).
+    pub fn swaps_dimensions(self) -> bool {
+        matches!(
+            self,
+            Self::Rotate90FlipH | Self::Rotate90 | Self::Rotate270FlipH | Self::Rotate270
+        )
+    }
 }
 
 /// The record of what orientation normalization did: the applied EXIF
@@ -214,6 +224,28 @@ mod tests {
     use image::codecs::jpeg::JpegEncoder;
     use image::codecs::png::PngEncoder;
     use image::{ColorType, DynamicImage, GenericImageView, ImageBuffer, Rgb, Rgba};
+
+    #[test]
+    fn swaps_dimensions_covers_the_90_degree_family() {
+        // EXIF 5–8 swap the axes; 1–4 keep them (P2-092 — the
+        // merge derives the stored dims from the decoded dims).
+        for t in [
+            AppliedTransform::Rotate90FlipH,
+            AppliedTransform::Rotate90,
+            AppliedTransform::Rotate270FlipH,
+            AppliedTransform::Rotate270,
+        ] {
+            assert!(t.swaps_dimensions(), "{t:?} swaps");
+        }
+        for t in [
+            AppliedTransform::Identity,
+            AppliedTransform::FlipHorizontal,
+            AppliedTransform::Rotate180,
+            AppliedTransform::FlipVertical,
+        ] {
+            assert!(!t.swaps_dimensions(), "{t:?} keeps");
+        }
+    }
 
     /// A small asymmetric image: every pixel encodes its coordinates,
     /// so a wrong rotation/flip is visible at every pixel, not just at
