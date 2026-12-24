@@ -10,8 +10,11 @@ use std::path::PathBuf;
 use detag_core::media::MediaKind;
 use detag_engine::detect::PositionPriors;
 use detag_engine::encode::scan_metadata_presence;
+use detag_engine::hints::Hint;
 use detag_engine::intake::decode_image;
+use detag_engine::merge::MergeMode;
 use detag_engine::pipeline::{DefaultEngine, Engine, EngineError, EngineParams};
+use detag_engine::region::RegionKind;
 use detag_engine::report::{GateVerdict, ENGINE_VERSION};
 use detag_engine::template_pack::TemplatePack;
 use image::{GrayImage, RgbImage};
@@ -295,6 +298,153 @@ fn dry_run_clean_fixture() {
     // An empty result is a real outcome (FR-D-04): it still
     // validates and serializes.
     dry.detections.validate().expect("empty result validates");
+}
+
+#[test]
+fn manual_mode_inpaints_only_the_hint() {
+    // P2-092 (FR-D-03): Manual = hints only. On the clean
+    // fixture (no detections) the mask is exactly the hint box
+    // grown by the policy radius (2 px, ADR-0081) — NOT the
+    // 6 px inpaint band — and the report carries one Hint
+    // region, confidence 1.0.
+    let input = fixture_bytes("clean-flat-light.png");
+    let params = EngineParams {
+        mode: MergeMode::Manual,
+        hints: vec![Hint::Box {
+            coords: [10, 10, 20, 20],
+            label: None,
+        }],
+        ..EngineParams::default()
+    };
+    let out = engine()
+        .process(&input, &params)
+        .expect("manual run processes the clean fixture");
+    let (count, min_x, min_y, max_x, max_y) = mask_bbox(&out.mask);
+    assert_eq!(
+        (count, min_x, min_y, max_x, max_y),
+        (576, 8, 8, 31, 31),
+        "manual mask is the hint box + 2 px policy dilation"
+    );
+    assert_eq!(out.report.regions.len(), 1, "one hint region");
+    assert_eq!(out.report.regions[0].kind, RegionKind::Hint);
+    assert_eq!(out.report.regions[0].confidence, 1.0);
+    out.report.validate().expect("manual report validates");
+    assert_eq!(
+        out.report.metrics.gate,
+        Some(GateVerdict::Pass),
+        "flat hint area inpaints cleanly"
+    );
+}
+
+#[test]
+fn detect_only_manual_returns_hint_regions() {
+    // P2-092: the dry run follows the same merge — Manual
+    // returns the hint as a Hint region and the hint mask.
+    let input = fixture_bytes("clean-flat-light.png");
+    let params = EngineParams {
+        mode: MergeMode::Manual,
+        hints: vec![Hint::Box {
+            coords: [10, 10, 20, 20],
+            label: None,
+        }],
+        ..EngineParams::default()
+    };
+    let dry = engine()
+        .detect_only(&input, &params)
+        .expect("manual dry run processes the clean fixture");
+    assert_eq!(dry.detections.regions.len(), 1, "one hint region");
+    assert_eq!(dry.detections.regions[0].kind, RegionKind::Hint);
+    dry.detections.validate().expect("hint result validates");
+    let (count, min_x, min_y, max_x, max_y) = mask_bbox(&dry.mask);
+    assert_eq!(
+        (count, min_x, min_y, max_x, max_y),
+        (576, 8, 8, 31, 31),
+        "manual dry-run mask is the hint box + 2 px"
+    );
+}
+
+#[test]
+fn auto_mode_rejects_hints() {
+    // P2-092: Auto = detections only — hints would be silently
+    // dropped, so the engine fails closed instead.
+    let input = fixture_bytes("badge-ai-generated-flat-light-corner.png");
+    let params = EngineParams {
+        mode: MergeMode::Auto,
+        hints: vec![Hint::Box {
+            coords: [10, 10, 20, 20],
+            label: None,
+        }],
+        ..EngineParams::default()
+    };
+    let err = engine()
+        .process(&input, &params)
+        .expect_err("auto + hints must fail");
+    assert!(
+        matches!(err, EngineError::Plan(_)),
+        "auto + hints fails at the plan stage, got {err:?}"
+    );
+    assert!(
+        err.to_string().contains("auto mode"),
+        "error names the mode rule, got {err}"
+    );
+}
+
+#[test]
+fn union_mode_merges_hint_with_detection() {
+    // P2-092 (FR-D-03): Union = hints + detections, hint
+    // precedence. The hint covers the badge's manifest box
+    // exactly (x 312, y 322, 480x120), so it absorbs that
+    // detection: same region count, one Hint region, and the
+    // union mask is a superset of the auto mask.
+    let input = fixture_bytes("badge-ai-generated-flat-light-corner.png");
+    let auto_dry = engine()
+        .detect_only(&input, &EngineParams::default())
+        .expect("auto dry run detects the badge fixture");
+    let n = auto_dry.detections.regions.len();
+    assert!(n >= 1, "a region was detected");
+
+    let params = EngineParams {
+        mode: MergeMode::Union,
+        hints: vec![Hint::Box {
+            coords: [312, 322, 480, 120],
+            label: Some("badge".to_string()),
+        }],
+        ..EngineParams::default()
+    };
+    let union_dry = engine()
+        .detect_only(&input, &params)
+        .expect("union dry run processes the badge fixture");
+    assert_eq!(
+        union_dry.detections.regions.len(),
+        n,
+        "hint absorbed the detection it overlaps, nothing duplicated"
+    );
+    assert_eq!(
+        union_dry
+            .detections
+            .regions
+            .iter()
+            .filter(|r| r.kind == RegionKind::Hint)
+            .count(),
+        1,
+        "exactly one Hint region, got {:?}",
+        union_dry.detections.regions
+    );
+    for (a, u) in auto_dry.mask.pixels().zip(union_dry.mask.pixels()) {
+        assert!(u[0] >= a[0], "union mask is a superset of the auto mask");
+    }
+
+    let full = engine()
+        .process(&input, &params)
+        .expect("union run processes the badge fixture");
+    assert!(
+        full.report
+            .regions
+            .iter()
+            .any(|r| r.kind == RegionKind::Hint),
+        "union report carries the Hint region"
+    );
+    full.report.validate().expect("union report validates");
 }
 
 #[test]

@@ -612,17 +612,17 @@
   - **AC:**
     - [ ] validation tested
 
-- [ ] **P2-091** — Hint to mask conversion
+- [x] **P2-091** — Hint to mask conversion
   - **Type:** feat · **Area:** engine/hints · **Est:** M · **Deps:** P2-090 · **Prio:** P1
   - **Spec:** Rasterize boxes/polygons to mask with policy dilation; coordinate-space conversions enforced (E2.2-7).
   - **AC:**
-    - [ ] rasterization golden pixels
+    - [x] rasterization golden pixels
 
-- [ ] **P2-092** — Auto + manual merge
+- [x] **P2-092** — Auto + manual merge
   - **Type:** feat · **Area:** engine/hints · **Est:** M · **Deps:** P2-091 · **Prio:** P1
   - **Spec:** manual = hints only; auto = detections only; union mode with hints precedence; mode mapping documented.
   - **AC:**
-    - [ ] merge precedence tested
+    - [x] merge precedence tested
 
 - [ ] **P2-093** — Hint validation UX contract
   - **Type:** feat · **Area:** engine/hints · **Est:** S · **Deps:** P2-092 · **Prio:** P1

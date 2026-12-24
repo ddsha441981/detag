@@ -40,11 +40,13 @@ use crate::encode::{
 };
 use crate::fallback::{FallbackConfig, FallbackError, TeleaInpainter};
 use crate::gate::{evaluate, GateOutcome};
+use crate::hints::{hints_to_mask, Hint, MAX_HINTS};
 use crate::inpaint::{InpaintError, LamaInpainter};
 use crate::intake::decode_image;
+use crate::merge::{merge_masks, merge_regions_for_mode, original_dims, MergeMode};
 use crate::metadata::{strip_metadata, MetadataError, MetadataOnlyOutput};
 use crate::metrics::{masked_metrics, MaskedMetrics, MetricsError};
-use crate::morphology::{dilate_mask, MorphologyError};
+use crate::morphology::{dilate_mask, MorphologyConfig, MorphologyError};
 use crate::nms::{merge_region_set, NmsError};
 use crate::region::{Point, Region, RegionError, RegionKind, RegionSet, RegionShape};
 use crate::report::{
@@ -95,6 +97,16 @@ pub struct EngineParams {
     pub template_top_k: usize,
     /// NMS merge IoU threshold (0.0..=1.0).
     pub merge_iou_threshold: f32,
+    /// How detections and hints merge (P2-092, FR-D-03):
+    /// `Auto` = detections only, `Manual` = hints only,
+    /// `Union` = both, hints precedence. Default `Auto` — the
+    /// pre-P2-092 behaviour, so existing callers are unaffected.
+    pub mode: MergeMode,
+    /// User hint regions in ORIGINAL (stored-file) space (P2-092,
+    /// FR-D-03). Validated against the stored dims inside
+    /// `prepare` (bounds + the 50-hint cap); the count is also
+    /// checked by [`EngineParams::validate`].
+    pub hints: Vec<Hint>,
 }
 
 impl Default for EngineParams {
@@ -106,6 +118,8 @@ impl Default for EngineParams {
             dilate_px: DEFAULT_DILATE_PX,
             template_top_k: DEFAULT_TEMPLATE_TOP_K,
             merge_iou_threshold: DEFAULT_MERGE_IOU,
+            mode: MergeMode::Auto,
+            hints: Vec::new(),
         }
     }
 }
@@ -139,6 +153,12 @@ impl EngineParams {
             return Err(EngineError::InvalidParams(format!(
                 "merge_iou_threshold must be finite in 0.0..=1.0, got {}",
                 self.merge_iou_threshold
+            )));
+        }
+        if self.hints.len() > MAX_HINTS {
+            return Err(EngineError::InvalidParams(format!(
+                "hints must be <= {MAX_HINTS}, got {}",
+                self.hints.len()
             )));
         }
         Ok(())
@@ -878,6 +898,15 @@ impl DefaultEngine {
     /// and `detect_only` (one source of truth; ADR-0144 §2).
     /// Returns the prepared input plus the detect-stage wall
     /// time in ms (for the dry-run timings).
+    ///
+    /// P2-092 (FR-D-03): the merge lives here. Detections run
+    /// unless the mode is `Manual` (hints only — no model run to
+    /// discard); the hint regions convert original → decoded
+    /// space with the intake's transform; the reported region
+    /// list is the mode merge, and the mask is the mode merge of
+    /// the detection mask (Plan stage, inpaint-band dilation)
+    /// with the hint mask (`hints_to_mask`, policy radius 2 px,
+    /// ADR-0081) — see `crate::merge` and ADR-0153.
     fn prepare(
         &self,
         input: &[u8],
@@ -899,10 +928,42 @@ impl DefaultEngine {
         let (width, height) = (intake.width, intake.height);
         let image = intake.image.to_rgb8();
         let icc_bytes: Option<Vec<u8>> = intake.icc.bytes.clone();
+        let transform = intake.orientation.transform;
+        let (orig_width, orig_height) = original_dims(width, height, transform);
         let start = Instant::now();
-        let regions = self.detect.detect(&image, params)?;
+        let detections = if params.mode == MergeMode::Manual {
+            Vec::new()
+        } else {
+            self.detect.detect(&image, params)?
+        };
         let detect_ms = start.elapsed().as_millis() as u64;
-        let mask = self.plan.plan(&regions, width, height, params)?;
+        let (regions, _) = merge_regions_for_mode(
+            &detections,
+            &params.hints,
+            transform,
+            orig_width,
+            orig_height,
+            params.mode,
+            params.merge_iou_threshold,
+        )
+        .map_err(|e| EngineError::Plan(e.to_string()))?;
+        let detection_mask = self.plan.plan(&detections, width, height, params)?;
+        let hint_bits = hints_to_mask(
+            &params.hints,
+            transform,
+            orig_width,
+            orig_height,
+            width,
+            height,
+            MorphologyConfig::default().dilate_radius,
+        )
+        .map_err(|e| EngineError::Plan(e.to_string()))?;
+        let mut hint_mask = GrayImage::new(width, height);
+        for (i, px) in hint_mask.pixels_mut().enumerate() {
+            px[0] = if hint_bits[i] { 255 } else { 0 };
+        }
+        let mask = merge_masks(&detection_mask, &hint_mask, params.mode)
+            .map_err(|e| EngineError::Plan(e.to_string()))?;
         Ok((
             PreparedInput {
                 kind,
@@ -911,6 +972,8 @@ impl DefaultEngine {
                 image,
                 icc: icc_bytes,
                 regions,
+                detections,
+                hint_mask,
                 mask,
             },
             detect_ms,
@@ -926,7 +989,16 @@ struct PreparedInput {
     height: u32,
     image: RgbImage,
     icc: Option<Vec<u8>>,
+    /// The merged region list (mode merge) — what the report
+    /// and the detections document carry.
     regions: Vec<Region>,
+    /// The raw detections (pre-merge) — the retry re-plans from
+    /// these so the hint mask is never re-dilated (ADR-0153).
+    detections: Vec<Region>,
+    /// The hint mask (`hints_to_mask`, policy radius) — fixed
+    /// across attempts, including the retry.
+    hint_mask: GrayImage,
+    /// The mode-merged removal mask for the first attempt.
     mask: GrayImage,
 }
 
@@ -940,6 +1012,8 @@ impl Engine for DefaultEngine {
             image,
             icc: icc_bytes,
             regions,
+            detections,
+            hint_mask,
             mask,
         } = prepared;
         let in_gray = image::imageops::grayscale(&image);
@@ -973,7 +1047,14 @@ impl Engine for DefaultEngine {
         if !outcome.is_pass() {
             let mut retry_params = params.clone();
             retry_params.dilate_px = retry_params.dilate_px.saturating_add(2).min(32);
-            let retry_mask = self.plan.plan(&regions, width, height, &retry_params)?;
+            // The retry widens the DETECTION mask only (P2-092):
+            // the hint mask is policy-dilated (2 px, ADR-0081)
+            // and never re-dilated — widening it would eat user
+            // pixels the user never asked to remove. Re-merge
+            // with the fixed hint mask.
+            let retry_detection_mask = self.plan.plan(&detections, width, height, &retry_params)?;
+            let retry_mask = merge_masks(&retry_detection_mask, &hint_mask, params.mode)
+                .map_err(|e| EngineError::Plan(e.to_string()))?;
             let first = Attempt {
                 image: filled,
                 metrics,
