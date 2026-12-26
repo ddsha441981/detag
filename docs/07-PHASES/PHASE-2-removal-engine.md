@@ -630,11 +630,11 @@
   - **AC:**
     - [x] error shapes documented
 
-- [ ] **P2-094** — Hint suite
+- [x] **P2-094** — Hint suite
   - **Type:** test · **Area:** engine/hints · **Est:** M · **Deps:** P2-093 · **Prio:** P1
   - **Spec:** Rasterization correctness, merge precedence, invalid inputs rejected.
   - **AC:**
-    - [ ] suite green
+    - [x] suite green
 
 - [ ] **P2-095** — detect_only wiring
   - **Type:** feat · **Area:** engine/hints · **Est:** S · **Deps:** P2-094 · **Prio:** P1
