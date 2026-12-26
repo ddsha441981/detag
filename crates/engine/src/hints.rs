@@ -59,7 +59,7 @@
 //! detection mask per mode); job creation is still the 501 stub,
 //! so the engine is the only caller so far.
 
-use detag_core::error::AppError;
+use detag_core::error::{AppError, FieldError};
 use serde::{Deserialize, Serialize};
 
 use crate::morphology::{dilate_mask, MorphologyError};
@@ -198,6 +198,52 @@ pub enum HintError {
 impl From<HintError> for AppError {
     fn from(_: HintError) -> Self {
         AppError::InvalidHints
+    }
+}
+
+impl HintError {
+    /// The web-facing field error for this failure (P2-093,
+    /// FR-D-03): one entry, in the api-spec's `field_errors`
+    /// shape (`{field, code, message}`), so the console can
+    /// highlight the exact input instead of a bare "invalid
+    /// hints". Field paths are JSON-pointer-ish (`hints[2]`
+    /// `.coords` / `.label` / `coords[1]`); codes are stable
+    /// per rule; messages are generic — they never echo the
+    /// offending value (the api-spec convention). The first
+    /// failure wins, matching [`validate_hints`].
+    pub fn field_error(&self) -> FieldError {
+        match self {
+            HintError::TooManyHints { .. } => {
+                FieldError::new("hints", "too_many_hints", "at most 50 hints per request")
+            }
+            HintError::BoxEmpty { index } => FieldError::new(
+                format!("hints[{index}].coords"),
+                "box_empty",
+                "box must have non-zero width and height",
+            ),
+            HintError::BoxOutOfBounds { index, .. } => FieldError::new(
+                format!("hints[{index}].coords"),
+                "box_out_of_bounds",
+                "box must lie inside the image",
+            ),
+            HintError::PolygonTooFewPoints { index, .. } => FieldError::new(
+                format!("hints[{index}].coords"),
+                "polygon_too_few_points",
+                "polygon needs at least 3 points",
+            ),
+            HintError::PointOutOfBounds {
+                index, point_index, ..
+            } => FieldError::new(
+                format!("hints[{index}].coords[{point_index}]"),
+                "point_out_of_bounds",
+                "point must lie inside the image",
+            ),
+            HintError::LabelTooLong { index, .. } => FieldError::new(
+                format!("hints[{index}].label"),
+                "label_too_long",
+                "label must be at most 128 characters",
+            ),
+        }
     }
 }
 
@@ -534,6 +580,72 @@ mod tests {
                 got: MAX_LABEL_CHARS + 1
             }
         );
+    }
+
+    /// P2-093: every failure maps to exactly the documented
+    /// field error — field path, stable code, generic message
+    /// (never the offending value).
+    #[test]
+    fn field_error_shapes_are_the_documented_contract() {
+        let cases = [
+            (
+                HintError::TooManyHints { got: 51 },
+                "hints",
+                "too_many_hints",
+                "at most 50 hints per request",
+            ),
+            (
+                HintError::BoxEmpty { index: 2 },
+                "hints[2].coords",
+                "box_empty",
+                "box must have non-zero width and height",
+            ),
+            (
+                HintError::BoxOutOfBounds {
+                    index: 1,
+                    x: 90,
+                    y: 90,
+                    width: 20,
+                    height: 20,
+                    image_width: 100,
+                    image_height: 100,
+                },
+                "hints[1].coords",
+                "box_out_of_bounds",
+                "box must lie inside the image",
+            ),
+            (
+                HintError::PolygonTooFewPoints { index: 0, got: 2 },
+                "hints[0].coords",
+                "polygon_too_few_points",
+                "polygon needs at least 3 points",
+            ),
+            (
+                HintError::PointOutOfBounds {
+                    index: 3,
+                    point_index: 1,
+                    x: 500,
+                    y: 10,
+                    image_width: 100,
+                    image_height: 100,
+                },
+                "hints[3].coords[1]",
+                "point_out_of_bounds",
+                "point must lie inside the image",
+            ),
+            (
+                HintError::LabelTooLong { index: 0, got: 129 },
+                "hints[0].label",
+                "label_too_long",
+                "label must be at most 128 characters",
+            ),
+        ];
+        for (err, field, code, message) in cases {
+            let fe = err.field_error();
+            assert_eq!(fe.field, field, "{err:?}");
+            assert_eq!(fe.code, code, "{err:?}");
+            assert_eq!(fe.message, message, "{err:?}");
+        }
     }
 
     #[test]

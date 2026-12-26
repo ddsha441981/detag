@@ -97,8 +97,12 @@ pub struct Problem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
     /// Per-field failures (P0-101). Present only on validation
-    /// rejections; omitted otherwise, so every other error body keeps
-    /// exactly the RFC 7807 fields the contract test locks.
+    /// rejections (422 `PF-2002`) and on hint rejections
+    /// (400 `PF-2008`, P2-093 — the one 400 that carries
+    /// them, so the web console can highlight the exact
+    /// hint field); omitted otherwise, so every other error
+    /// body keeps exactly the RFC 7807 fields the contract
+    /// test locks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field_errors: Option<Vec<FieldError>>,
     /// Plan-matrix link (P1-054, FR-P-06). Present ONLY on quota

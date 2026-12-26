@@ -20,8 +20,11 @@ Conventions first; endpoint tables are the contract. OpenAPI is generated from c
     "field_errors": [{ "field": "email", "code": "invalid_email",
       "message": "must be a valid email address" }] }
   ```
-  `field_errors` is present only on validation rejections; every
-  other error body carries exactly the RFC 7807 fields above.
+  `field_errors` is present only on validation rejections — and
+  on hint rejections (400 `PF-2008`, P2-093, the one 400 that
+  carries them, so the web console can highlight the exact
+  hint field); every other error body carries exactly the
+  RFC 7807 fields above.
   Messages are generic (they never echo the offending value), so
   the list is safe in production. Rules live in `detag-validator`
   (email shape, filename sanitize, public-only URL); handlers take
@@ -727,7 +730,25 @@ test (`migration_purge_cascade_triggers.rs`).
 - `polygon`: `coords` is `[[x, y], ...]`, at least 3 points; every point inside the image (`x < width`, `y < height`); no duplicated closing point.
 - `label`: optional, at most 128 chars; a UI annotation only, never affects the mask.
 - At most 50 hints per request; an empty list is valid (manual mode with no hints is an empty mask).
-- Any violation is **400 `PF-2008`** (`invalid_hints`). Unknown `type` is rejected; unknown fields are ignored. Hints are validated against the ORIGINAL (stored-file) dims and converted to the decoded-space mask with the EXIF orientation transform before rasterizing (P2-091, `hints_to_mask`); the mask is dilated by the policy radius (2 px, ADR-0081); an empty list is an empty mask. Mode mapping (P2-092, `MergeMode`, ADR-0153): Jobs `mode` `auto` = detections only; `manual` = hints + detections merged, hints precedence (`Union` — FR-D-03); `detect_only` follows the same merge as the job mode (dry-run parity); `metadata_only` never touches regions (hints with `metadata_only` are rejected at the API layer). The engine also has a hints-only `Manual` mode with no API mode yet. Hints + `auto` is rejected (fail-closed, never silently dropped). Schema + validation + conversion + merge: `crates/engine/src/hints.rs` (`Hint`, `validate_hints`, `hints_to_mask`) + `crates/engine/src/merge.rs` (`MergeMode`, `merge_regions_for_mode`, `merge_masks`).
+- Hints are validated against the ORIGINAL (stored-file) dims and converted to the decoded-space mask with the EXIF orientation transform before rasterizing (P2-091, `hints_to_mask`); the mask is dilated by the policy radius (2 px, ADR-0081); an empty list is an empty mask. Mode mapping (P2-092, `MergeMode`, ADR-0153): Jobs `mode` `auto` = detections only; `manual` = hints + detections merged, hints precedence (`Union` — FR-D-03); `detect_only` follows the same merge as the job mode (dry-run parity); `metadata_only` never touches regions (hints with `metadata_only` are rejected at the API layer). The engine also has a hints-only `Manual` mode with no API mode yet. Hints + `auto` is rejected (fail-closed, never silently dropped). Schema + validation + conversion + merge: `crates/engine/src/hints.rs` (`Hint`, `validate_hints`, `hints_to_mask`) + `crates/engine/src/merge.rs` (`MergeMode`, `merge_regions_for_mode`, `merge_masks`).
+- **Error shape (P2-093, the UX contract):** any hint violation is **400 `PF-2008`** (`invalid_hints`) with `field_errors` — the one 400 that carries them, so the web console can highlight the exact field instead of a bare "invalid hints". One entry per failed field, in request order; the first failure wins (`validate_hints` stops at it, so a body never reports two). Messages are generic (they never echo the offending value).
+  ```json
+  { "type": "https://docs.pureframe.dev/errors/PF-2008", "title": "invalid_hints",
+    "status": 400, "code": "PF-2008", "detail": "the mask hints are invalid",
+    "field_errors": [{ "field": "hints[0].coords", "code": "box_out_of_bounds",
+      "message": "box must lie inside the image" }] }
+  ```
+  | Field | Code | When |
+  | --- | --- | --- |
+  | `hints` | `too_many_hints` | more than 50 hints in one request |
+  | `hints` | `hints_not_allowed_for_mode` | hints sent with `mode` `auto` or `metadata_only` (hints are not used in either mode) |
+  | `hints[i].coords` | `box_empty` | a box with zero width or height |
+  | `hints[i].coords` | `box_out_of_bounds` | a box past the stored image edge |
+  | `hints[i].coords` | `polygon_too_few_points` | a polygon with fewer than 3 points |
+  | `hints[i].coords[j]` | `point_out_of_bounds` | polygon point `j` outside the image |
+  | `hints[i].label` | `label_too_long` | a label over 128 chars |
+- **Check order:** mode rejections first (they need no DB — a request invalid on its face is rejected before quota or attestation are consulted), then the dims validation against the upload's stored dims (before the quota pre-check, so an invalid request never spends quota), then quota, then attestation. A body with no `upload_id` names no upload to validate against and reaches the stub; an upload with no probed dims yet skips the bounds check (the engine still validates at prepare time). Unknown `type` is rejected (422 `PF-2002`, the malformed-body path — serde cannot parse the untagged shape); unknown fields are ignored.
+- **Max sizes:** at most 50 hints; label at most 128 chars; coords are `u32` pixels inside the stored image (each side at most 8000 px, total at most 64 MP — P0-104); the jobs body cap is 1 MiB (over-cap is 413 `PF-2003`). No per-hint byte cap beyond the body cap — 50 hints fit in a few KiB, so the cap is never the binding limit.
 
 ### Billing
 | Method | Path | Notes |

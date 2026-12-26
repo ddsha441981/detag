@@ -624,11 +624,11 @@
   - **AC:**
     - [x] merge precedence tested
 
-- [ ] **P2-093** — Hint validation UX contract
+- [x] **P2-093** — Hint validation UX contract
   - **Type:** feat · **Area:** engine/hints · **Est:** S · **Deps:** P2-092 · **Prio:** P1
   - **Spec:** Field-level error shapes for web; max sizes; api-spec section complete.
   - **AC:**
-    - [ ] error shapes documented
+    - [x] error shapes documented
 
 - [ ] **P2-094** — Hint suite
   - **Type:** test · **Area:** engine/hints · **Est:** M · **Deps:** P2-093 · **Prio:** P1

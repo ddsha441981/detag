@@ -53,6 +53,13 @@
 //! all three agree by construction (the UI contract is
 //! `docs/06-DELIVERY/08-quota-ui-contract.md`).
 //!
+//! P2-093 (FR-D-03): the API-layer hint rejections — hints
+//! with `auto` / `metadata_only` are 400 `PF-2008` with
+//! `field_errors` (ADR-0153), and hints are validated
+//! against the upload's stored dims before the quota
+//! pre-check. Both run before the stub; a valid request
+//! is unchanged (the stub's 501 with the quota headers).
+//!
 //! The body is read as raw bytes on purpose: axum's
 //! `Option<Json<T>>` treats an empty body as "no body"
 //! only when there is no JSON content-type — an empty body
@@ -80,7 +87,9 @@ use axum::{
     Router,
 };
 use detag_core::attestation::{self, AttestationError};
-use detag_core::error::{AppError, Profile};
+use detag_core::error::{AppError, FieldError, Profile};
+use detag_core::repos::uploads;
+use detag_engine::hints::{validate_hints, Hint};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -93,10 +102,76 @@ use super::extractors::RequestId;
 /// `webhook_url`) is accepted and ignored until Phase 2
 /// parses the real create body; unknown fields are ignored
 /// too, so a Phase 2-shaped body already passes the gate.
+///
+/// P2-093: `mode` and `hints` are read for the API-layer
+/// hint rejections — hints with `auto` / `metadata_only`
+/// are 400 `PF-2008` with `field_errors` (ADR-0153), and
+/// hints are validated against the upload's stored dims
+/// before the quota pre-check (a request invalid on its
+/// face never spends quota). Everything else about the
+/// body is still ignored until the real create lands.
 #[derive(Debug, Deserialize)]
 pub struct JobCreateRequest {
     #[serde(default)]
     pub upload_id: Option<Uuid>,
+    /// Jobs `mode`: `auto` / `manual` / `detect_only` /
+    /// `metadata_only` (api-spec). Only `auto` and
+    /// `metadata_only` matter to the hint rejections.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// User-drawn hint regions, validated against the
+    /// ORIGINAL (stored-file) dims (P2-090).
+    #[serde(default)]
+    pub hints: Option<Vec<Hint>>,
+}
+
+/// The API-layer mode rejections (P2-093, ADR-0153 §2/§4):
+/// hints are meaningless in `metadata_only` (regions are
+/// never touched) and forbidden in `auto` (detections only —
+/// silently dropping user input would violate the P2-017
+/// no-silent-clamp rule). The field is `hints` — the web
+/// console highlights the hints editor, not the mode
+/// picker. Unknown modes are not rejected here; the real
+/// create handler owns mode validation.
+fn mode_hint_error(mode: &str) -> Option<FieldError> {
+    match mode {
+        "auto" => Some(FieldError::new(
+            "hints",
+            "hints_not_allowed_for_mode",
+            "hints are not used in auto mode",
+        )),
+        "metadata_only" => Some(FieldError::new(
+            "hints",
+            "hints_not_allowed_for_mode",
+            "hints are not used in metadata_only mode",
+        )),
+        _ => None,
+    }
+}
+
+/// 400 `PF-2008` with `field_errors` (P2-093): the hint
+/// rejection the web console renders per field. Quota
+/// headers ride along like every job-creating response
+/// (P1-052); a snapshot failure is 500, like the gate's
+/// own failure arm.
+async fn invalid_hints_response(
+    state: &AppState,
+    user_id: Uuid,
+    request_id: Option<&str>,
+    errors: Vec<FieldError>,
+) -> Response {
+    let problem = AppError::InvalidHints
+        .to_problem(Profile::Production, request_id, None)
+        .with_field_errors(errors);
+    let res = ProblemResponse(problem).into_response();
+    match quota::snapshot_for_user(state, user_id).await {
+        Ok(snapshot) => with_quota_headers(res, &snapshot),
+        Err(err) => {
+            tracing::error!(error = ?err, "quota snapshot failed");
+            ProblemResponse(AppError::Internal.to_problem(Profile::Production, request_id, None))
+                .into_response()
+        }
+    }
 }
 
 /// Stamp the quota headers from a snapshot onto a response:
@@ -180,9 +255,64 @@ async fn create_job(
             .into_response();
         }
     };
+    let hints = req.hints.unwrap_or_default();
+    // P2-093: the mode rejections need no DB — a request
+    // invalid on its face is rejected before quota or
+    // attestation are ever consulted.
+    if !hints.is_empty() {
+        if let Some(mode) = req.mode.as_deref() {
+            if let Some(err) = mode_hint_error(mode) {
+                return invalid_hints_response(&state, user.id, request_id, vec![err]).await;
+            }
+        }
+    }
     let Some(upload_id) = req.upload_id else {
         return stub_with_headers(&state, user.id, request_id).await;
     };
+    // P2-093: validate hints against the upload's stored
+    // (probed) dims before the quota pre-check. The load is
+    // the same 404 as the pre-check's (missing or foreign
+    // upload → `PF-2010`, no quota headers — the pre-check
+    // arm below); without probed dims the check is skipped
+    // (the engine still validates at prepare time, so
+    // nothing is lost — a skip is never a silent accept of
+    // a dims-checked failure).
+    if !hints.is_empty() {
+        match uploads::by_id(&state.pool, upload_id).await {
+            Ok(Some(upload)) if upload.user_id == user.id => {
+                if let (Some(w), Some(h)) = (upload.width, upload.height) {
+                    if w > 0 && h > 0 {
+                        if let Err(err) = validate_hints(&hints, w as u32, h as u32) {
+                            return invalid_hints_response(
+                                &state,
+                                user.id,
+                                request_id,
+                                vec![err.field_error()],
+                            )
+                            .await;
+                        }
+                    }
+                }
+            }
+            Ok(_) => {
+                return ProblemResponse(AppError::NotFound.to_problem(
+                    Profile::Production,
+                    request_id,
+                    None,
+                ))
+                .into_response();
+            }
+            Err(err) => {
+                tracing::error!(error = ?err, "hint validation upload load failed");
+                return ProblemResponse(AppError::Internal.to_problem(
+                    Profile::Production,
+                    request_id,
+                    None,
+                ))
+                .into_response();
+            }
+        }
+    }
     match quota::precheck_for_create(&state, user.id, upload_id).await {
         Ok(QuotaOutcome::Allowed(decision)) => {
             // P1-094 (FR-C-01): the attestation gate — the
