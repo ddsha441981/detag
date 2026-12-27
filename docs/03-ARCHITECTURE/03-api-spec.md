@@ -719,6 +719,18 @@ test (`migration_purge_cascade_triggers.rs`).
 | GET | `/v1/jobs/{id}/result` | signed output URL + report + artifacts list (detect_only: mask URL + detections) |
 | GET | `/v1/jobs/{id}/report` | quality report JSON standalone |
 
+#### `detect_only` (P2-095, FR-D-04 / FR-J-01 / FR-J-09)
+
+A `detect_only` job runs the engine's intake → detect → plan only — no inpaint stage, no output image — through the worker (`apps/worker/src/pipeline.rs`): the worker reads the upload bytes from storage, runs `Engine::detect_only` in a blocking thread, and writes three artifacts (one of each type per job; a retry refreshes them, never duplicates them):
+
+| Artifact | Type | Content |
+| --- | --- | --- |
+| `mask.png` | `mask` | the removal mask (PNG, 255 = would remove) |
+| `detections.json` | `detections` | the engine `DetectionResult` (schema version, engine version, regions, timings) |
+| `report.json` | `report` | the minimal report: `{job_id, mode, engine_version, input{format, width, height}, detections, mask_sha256, timings{total_ms}}` |
+
+The report is a job-level document, not the engine's full `Report` and not a `quality_reports` row (a gate pass|fail is meaningless with no QC stage). Hints merge the same way as the dry-run (P2-092, ADR-0153): hints present → `Union`, absent → `Auto`. Artifact expiry is the owner's plan `result_ttl_hours` (Free 6 h / Pro 24 h / Business 72 h). A `detect_only` job counts as one image-job unit against the daily quota (`kind='image'` in `usage_by_key` — no code change, documented here). A deterministic failure (bad payload, wrong kind/mode, held job, upload not `ready`, missing bytes, engine error) fails the job with an error document and acks; a transient storage/DB failure retries under the P0-077 policy.
+
 #### Hints (`POST /v1/jobs` body, `hints[]` — P2-090, FR-D-03 / FR-J-01)
 
 ```json

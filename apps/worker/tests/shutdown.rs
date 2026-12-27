@@ -120,6 +120,7 @@ async fn wait_for_exit(child: &mut Child) -> std::process::ExitStatus {
 async fn worker_starts_and_exits_zero_on_sigterm() {
     let mut child = ChildGuard(
         Command::new(env!("CARGO_BIN_EXE_detag-worker"))
+            .env("PF_TEMPLATE_PACK_DIR", pack_dir())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -144,4 +145,13 @@ async fn worker_starts_and_exits_zero_on_sigterm() {
         status.success(),
         "worker must exit 0 on SIGTERM, got {status}"
     );
+}
+
+/// The repo's `templates/prod` pack, absolute: the worker loads
+/// the pinned pack at boot (P2-095), and the default
+/// `PF_TEMPLATE_PACK_DIR` ("./templates/prod") is relative to
+/// the spawned binary's CWD — which is the package dir under
+/// `cargo test`, not the repo root.
+fn pack_dir() -> String {
+    format!("{}/../../templates/prod", env!("CARGO_MANIFEST_DIR"))
 }

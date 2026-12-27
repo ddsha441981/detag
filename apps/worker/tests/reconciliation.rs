@@ -190,6 +190,7 @@ async fn reconciliation_handler_corrects_drift_and_audits() {
     let mut child = ChildGuard(
         Command::new(env!("CARGO_BIN_EXE_detag-worker"))
             .env("PF_DATABASE_URL", &ctx.database_url)
+            .env("PF_TEMPLATE_PACK_DIR", pack_dir())
             .env("PF_REDIS_URL", &ctx.redis_url)
             .env("PF_WORKER_QUEUE_NAMESPACE", &namespace)
             .env("PF_WORKER_METRICS_PORT", free_port().to_string())
@@ -278,4 +279,13 @@ async fn reconciliation_handler_corrects_drift_and_audits() {
     );
 
     ctx.close().await;
+}
+
+/// The repo's `templates/prod` pack, absolute: the worker loads
+/// the pinned pack at boot (P2-095), and the default
+/// `PF_TEMPLATE_PACK_DIR` ("./templates/prod") is relative to
+/// the spawned binary's CWD — which is the package dir under
+/// `cargo test`, not the repo root.
+fn pack_dir() -> String {
+    format!("{}/../../templates/prod", env!("CARGO_MANIFEST_DIR"))
 }

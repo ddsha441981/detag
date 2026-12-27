@@ -1074,21 +1074,24 @@ async fn retention_prunes_hold_the_nfr40_boundaries() {
     // tomorrow; exactly the expired key comes back. The
     // keys are unique per run — the harness DB persists
     // across runs (the P1-009 lesson), so a fixed key
-    // would come back once per past run.
+    // would come back once per past run. The two rows use
+    // distinct types (P2-095: one artifact of each type
+    // per job, `artifacts_job_type_unique_idx`); the live
+    // key is a report, so its type is `report`.
     let (_user, job_id) = seed_job(&app).await;
     let run_tag = Uuid::now_v7();
     let expired_key = format!("p092-{run_tag}/output.png");
     let live_key = format!("p092-{run_tag}/report.json");
-    for (key, expires_at) in [
-        (expired_key.as_str(), now - Duration::hours(1)),
-        (live_key.as_str(), now + Duration::hours(24)),
+    for (artifact_type, key, expires_at) in [
+        ("output", expired_key.as_str(), now - Duration::hours(1)),
+        ("report", live_key.as_str(), now + Duration::hours(24)),
     ] {
         sqlx::query(
             "INSERT INTO artifacts (job_id, type, storage_key, bytes, sha256, expires_at) \
              VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(job_id)
-        .bind("output")
+        .bind(artifact_type)
         .bind(key)
         .bind(10_i64)
         .bind("bb")

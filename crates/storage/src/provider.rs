@@ -203,7 +203,11 @@ pub fn validate_upload_id(upload_id: &str) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// The object-storage control plane (P0-053).
+/// The object-storage control plane (P0-053) plus the small
+/// server-side data plane (`get_bytes` / `put_bytes`, P2-095):
+/// the client path still uses presigned URLs and never routes
+/// bytes through the server; only the pipeline reads/writes
+/// bytes directly.
 ///
 /// Methods take `&self` and are safe to call concurrently; the
 /// S3 implementation holds a cheaply-cloneable client, the fake
@@ -275,6 +279,29 @@ pub trait StorageProvider: Send + Sync {
         &self,
         prefix: &str,
     ) -> impl std::future::Future<Output = Result<Vec<ObjectSummary>, StorageError>> + Send;
+
+    /// Read one object's bytes (P2-095, server-side consumers).
+    /// The pipeline reads the upload this way; the client path
+    /// still uses presigned URLs and never routes bytes through
+    /// the server. `NotFound` when the key is absent. An object
+    /// recorded without bytes (multipart `complete`, metadata
+    /// `seed`) reads back as empty — its recorded size is 0.
+    fn get_bytes(
+        &self,
+        key: &str,
+    ) -> impl std::future::Future<Output = Result<Vec<u8>, StorageError>> + Send;
+
+    /// Write one object's bytes, replacing any object at the key
+    /// (P2-095, server-side producers). The pipeline writes
+    /// artifacts this way; the client path still uploads through
+    /// presigned multipart URLs. `content_type` must be non-empty
+    /// (e.g. `image/png`, `application/json`).
+    fn put_bytes(
+        &self,
+        key: &str,
+        bytes: Vec<u8>,
+        content_type: &str,
+    ) -> impl std::future::Future<Output = Result<(), StorageError>> + Send;
 }
 
 #[cfg(test)]

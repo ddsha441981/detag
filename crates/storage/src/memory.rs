@@ -1,14 +1,18 @@
 //! In-memory [`StorageProvider`] for tests (P0-053).
 //!
-//! Models the **control plane** only: `init` / `complete` /
-//! `abort` / `head` / `delete` / `list` behave like the real
-//! backend, but no bytes are ever stored — the client uploads
-//! part bytes straight to the presigned URL, so this fake never
-//! sees them. `complete_multipart` therefore records an object
-//! whose size is 0 and whose ETag is derived from the part ETags.
-//! Presigned URLs use the `memory://detag.test/` scheme: they are
-//! not fetchable, they only let flow tests assert on the URL
-//! shape (bucket, key, part number, upload id, expiry).
+//! Models the **control plane** only for the client path:
+//! `init` / `complete` / `abort` / `head` / `delete` / `list`
+//! behave like the real backend, but no bytes are ever stored
+//! through multipart — the client uploads part bytes straight
+//! to the presigned URL, so this fake never sees them.
+//! `complete_multipart` therefore records an object whose size
+//! is 0 and whose ETag is derived from the part ETags. The
+//! server-side byte methods (`get_bytes` / `put_bytes`, P2-095)
+//! DO store bytes: `put_bytes` records them, `get_bytes` reads
+//! them back. Presigned URLs use the `memory://detag.test/`
+//! scheme: they are not fetchable, they only let flow tests
+//! assert on the URL shape (bucket, key, part number, upload
+//! id, expiry).
 //!
 //! Use it in API/worker unit tests that need a provider without a
 //! server. Never in production: it holds everything in process
@@ -32,6 +36,10 @@ struct MemoryObject {
     etag: String,
     content_type: Option<String>,
     last_modified: DateTime<Utc>,
+    /// Bytes recorded by `put_bytes` (P2-095). Objects recorded
+    /// through multipart `complete` or metadata `seed` carry no
+    /// bytes — they read back as empty, matching their size 0.
+    bytes: Vec<u8>,
 }
 
 /// In-memory storage. Construct with [`MemoryStorage::new`]; all
@@ -50,7 +58,8 @@ impl MemoryStorage {
     }
 
     /// Seed one object (tests that need a `head`/`list` fixture
-    /// without going through multipart).
+    /// without going through multipart). Records metadata only —
+    /// no bytes, so `get_bytes` reads it back as empty.
     pub async fn seed(&self, key: &str, etag: &str) {
         validate_key(key).expect("seed key must be valid");
         self.objects.lock().await.insert(
@@ -59,6 +68,7 @@ impl MemoryStorage {
                 etag: etag.to_string(),
                 content_type: None,
                 last_modified: Utc::now(),
+                bytes: Vec::new(),
             },
         );
     }
@@ -164,6 +174,7 @@ impl StorageProvider for MemoryStorage {
                 etag: etag.clone(),
                 content_type: None,
                 last_modified: Utc::now(),
+                bytes: Vec::new(),
             },
         );
         Ok(CompletedUpload {
@@ -185,7 +196,7 @@ impl StorageProvider for MemoryStorage {
         match self.objects.lock().await.get(key) {
             Some(obj) => Ok(ObjectHead {
                 key: key.to_string(),
-                size: 0,
+                size: u64::try_from(obj.bytes.len()).unwrap_or(u64::MAX),
                 content_type: obj.content_type.clone(),
                 etag: Some(obj.etag.clone()),
                 last_modified: Some(obj.last_modified),
@@ -212,12 +223,51 @@ impl StorageProvider for MemoryStorage {
             .filter(|(key, _)| key.starts_with(prefix))
             .map(|(key, obj)| ObjectSummary {
                 key: key.clone(),
-                size: 0,
+                size: u64::try_from(obj.bytes.len()).unwrap_or(u64::MAX),
                 last_modified: Some(obj.last_modified),
             })
             .collect();
         out.sort_by(|a, b| a.key.cmp(&b.key));
         Ok(out)
+    }
+
+    async fn get_bytes(&self, key: &str) -> Result<Vec<u8>, StorageError> {
+        validate_key(key)?;
+        match self.objects.lock().await.get(key) {
+            Some(obj) => Ok(obj.bytes.clone()),
+            None => Err(StorageError::NotFound {
+                key: key.to_string(),
+            }),
+        }
+    }
+
+    async fn put_bytes(
+        &self,
+        key: &str,
+        bytes: Vec<u8>,
+        content_type: &str,
+    ) -> Result<(), StorageError> {
+        validate_key(key)?;
+        if content_type.trim().is_empty() {
+            return Err(StorageError::Invalid(
+                "content_type must not be empty".to_string(),
+            ));
+        }
+        // ETag derived from the bytes (same `{:x}` shape as the
+        // multipart ETag, minus the part count).
+        let mut hasher = DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        let etag = format!("{:x}", hasher.finish());
+        self.objects.lock().await.insert(
+            key.to_string(),
+            MemoryObject {
+                etag,
+                content_type: Some(content_type.to_string()),
+                last_modified: Utc::now(),
+                bytes,
+            },
+        );
+        Ok(())
     }
 }
 

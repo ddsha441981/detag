@@ -48,6 +48,7 @@ use crate::envelope::JobEnvelope;
 use crate::queue_hooks::{QueueHooks, QUEUES};
 use crate::registry::{DispatchOutcome, JobRegistry};
 use crate::retry::{PostgresRetryEventSink, RetryLayer, RetryPolicy};
+use crate::storage_backend::StorageBackend;
 use apalis::prelude::*;
 use apalis_redis::{Config as RedisConfig, RedisStorage};
 use detag_core::clock::Clock;
@@ -55,6 +56,7 @@ use detag_core::config::Settings;
 use detag_core::db::DbPool;
 use detag_core::reconciliation::ReconcileConfig;
 use detag_core::redis::{create_pool, RedisPool, RedisPoolConfig};
+use detag_engine::pipeline::Engine;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -130,6 +132,11 @@ pub fn apalis_config(config: &WorkerConfig, queue: &str) -> RedisConfig {
 /// builds a monitor without services) — a context without
 /// services never claims a real handler ran. The pools do
 /// not print usefully, so `Debug` is manual.
+///
+/// P2-095 adds the pipeline leg: the storage backend (S3 in
+/// production), the engine (built from the pinned template
+/// pack), and the storage environment string the artifact
+/// keys are namespaced under (`PF_ENVIRONMENT`).
 #[derive(Clone)]
 pub struct WorkerServices {
     /// The Postgres pool (retry-event sink + handlers).
@@ -140,12 +147,24 @@ pub struct WorkerServices {
     pub clock: Arc<dyn Clock>,
     /// The reconciliation policy from `Settings`.
     pub reconcile_config: ReconcileConfig,
+    /// Object storage (S3 in production, the memory fake in
+    /// tests). The pipeline handler reads upload bytes and
+    /// writes artifacts through this.
+    pub storage: StorageBackend,
+    /// The engine the pipeline handler runs. `Arc` because the
+    /// handler moves it into `spawn_blocking`; `Send + Sync`
+    /// because apalis runs handlers across threads.
+    pub engine: Arc<dyn Engine + Send + Sync>,
+    /// The storage environment (`PF_ENVIRONMENT`: dev/staging/
+    /// prod) — the first segment of every artifact key.
+    pub storage_env: String,
 }
 
 impl std::fmt::Debug for WorkerServices {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WorkerServices")
             .field("reconcile_config", &self.reconcile_config)
+            .field("storage_env", &self.storage_env)
             .finish_non_exhaustive()
     }
 }

@@ -636,11 +636,11 @@
   - **AC:**
     - [x] suite green
 
-- [ ] **P2-095** — detect_only wiring
+- [x] **P2-095** — detect_only wiring
   - **Type:** feat · **Area:** engine/hints · **Est:** S · **Deps:** P2-094 · **Prio:** P1
   - **Spec:** Job kind image + mode detect_only end-to-end via worker (no inpaint stage); artifacts + minimal report; counts as image job (documented).
   - **AC:**
-    - [ ] e2e via worker green
+    - [x] e2e via worker green
 
 - [ ] **P2-096** — Manual mode guide
   - **Type:** docs · **Area:** engine/hints · **Est:** S · **Deps:** P2-095 · **Prio:** P1

@@ -213,6 +213,7 @@ fn spawn_worker(namespace: &str, metrics_port: u16, drain_timeout_secs: u64) -> 
             .env("PF_REDIS_URL", redis_url())
             .env("PF_DATABASE_URL", database_url())
             .env("PF_WORKER_QUEUE_NAMESPACE", namespace)
+            .env("PF_TEMPLATE_PACK_DIR", pack_dir())
             .env("PF_WORKER_METRICS_PORT", metrics_port.to_string())
             .env(
                 "PF_WORKER_DRAIN_TIMEOUT_SECS",
@@ -312,4 +313,13 @@ async fn drain_timeout_exits_nonzero_without_losing_the_job() {
         !channel_contains(&rx, "ping handled (stub)"),
         "the timed-out job {job_id} must not be reported handled"
     );
+}
+
+/// The repo's `templates/prod` pack, absolute: the worker loads
+/// the pinned pack at boot (P2-095), and the default
+/// `PF_TEMPLATE_PACK_DIR` ("./templates/prod") is relative to
+/// the spawned binary's CWD — which is the package dir under
+/// `cargo test`, not the repo root.
+fn pack_dir() -> String {
+    format!("{}/../../templates/prod", env!("CARGO_MANIFEST_DIR"))
 }

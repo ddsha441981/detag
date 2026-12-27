@@ -210,6 +210,7 @@ async fn smoke_ping_runs_the_api_redis_worker_loop() {
     );
     let mut worker = ChildGuard(
         Command::new(env!("CARGO_BIN_EXE_detag-worker"))
+            .env("PF_TEMPLATE_PACK_DIR", pack_dir())
             .env("PF_REDIS_URL", redis_url())
             .env("PF_DATABASE_URL", database_url())
             .env("PF_WORKER_QUEUE_NAMESPACE", &namespace)
@@ -262,4 +263,13 @@ async fn smoke_ping_runs_the_api_redis_worker_loop() {
         wait_for_exit(&mut api, "api").await.success(),
         "api must exit 0 on SIGTERM"
     );
+}
+
+/// The repo's `templates/prod` pack, absolute: the worker loads
+/// the pinned pack at boot (P2-095), and the default
+/// `PF_TEMPLATE_PACK_DIR` ("./templates/prod") is relative to
+/// the spawned binary's CWD — which is the package dir under
+/// `cargo test`, not the repo root.
+fn pack_dir() -> String {
+    format!("{}/../../templates/prod", env!("CARGO_MANIFEST_DIR"))
 }

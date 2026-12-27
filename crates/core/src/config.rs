@@ -389,6 +389,12 @@ pub struct Settings {
     /// the detection eval before/after. Default 1 (the shipped
     /// `templates/prod` pack, `pack_version: 1`).
     pub template_pack_version: u32,
+    /// Env: PF_TEMPLATE_PACK_DIR — where the template pack lives
+    /// (P2-095, ADR-0156): the worker loads it at boot with
+    /// `TemplatePack::load_pinned(dir, template_pack_version)`.
+    /// Default `./templates/prod` (the shipped pack, relative to
+    /// the process working directory — the repo root in dev).
+    pub template_pack_dir: String,
     /// Env: PF_ENGINE_ORT_THREADS — ort intra-op thread count
     /// (P2-033, ADR-0096): threads per session. 0 = auto
     /// (available parallelism, clamped 1..=32). Explicit values
@@ -749,6 +755,7 @@ impl Default for Settings {
             mask_feather_radius: 3,
             nms_iou_threshold: 0.5,
             template_pack_version: 1,
+            template_pack_dir: "./templates/prod".to_string(),
             engine_ort_threads: 0,
             engine_ort_arena: true,
             engine_ort_pool_size: 2,
@@ -897,6 +904,7 @@ const FIELD_VARS: &[(&str, &str)] = &[
     ("mask_feather_radius", "PF_MASK_FEATHER_RADIUS"),
     ("nms_iou_threshold", "PF_NMS_IOU_THRESHOLD"),
     ("template_pack_version", "PF_TEMPLATE_PACK_VERSION"),
+    ("template_pack_dir", "PF_TEMPLATE_PACK_DIR"),
     ("engine_ort_threads", "PF_ENGINE_ORT_THREADS"),
     ("engine_ort_arena", "PF_ENGINE_ORT_ARENA"),
     ("engine_ort_pool_size", "PF_ENGINE_ORT_POOL_SIZE"),
@@ -1149,6 +1157,7 @@ impl Settings {
             mask_feather_radius: field!(mask_feather_radius, u8),
             nms_iou_threshold: field!(nms_iou_threshold, f32),
             template_pack_version: field!(template_pack_version, u32),
+            template_pack_dir: field!(template_pack_dir, String),
             engine_ort_threads: field!(engine_ort_threads, usize),
             engine_ort_arena: field!(engine_ort_arena, bool),
             engine_ort_pool_size: field!(engine_ort_pool_size, usize),
@@ -1273,6 +1282,7 @@ impl Settings {
             ("PF_SMTP_HOST", &self.smtp_host),
             ("PF_MAIL_FROM", &self.mail_from),
             ("PF_ENGINE_MODELS_DIR", &self.engine_models_dir),
+            ("PF_TEMPLATE_PACK_DIR", &self.template_pack_dir),
         ] {
             if value.trim().is_empty() {
                 invalid(var, "must not be empty".to_string());
@@ -2022,6 +2032,7 @@ mod tests {
         assert_eq!(s.mask_feather_radius, 3);
         assert_eq!(s.nms_iou_threshold, 0.5);
         assert_eq!(s.template_pack_version, 1);
+        assert_eq!(s.template_pack_dir, "./templates/prod");
         assert_eq!(s.engine_ort_threads, 0);
         assert!(s.engine_ort_arena);
         assert_eq!(s.engine_ort_pool_size, 2);
