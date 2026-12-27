@@ -1061,6 +1061,13 @@
 - Fix: move both Dockerfiles to trixie — builder lukemathwalker/cargo-chef:0.1.78-rust-1.99.1-slim-trixie (tag verified to exist via Hub API), runtime debian:trixie-slim (tag verified), libstdc++-12-dev -> libstdc++-14-dev (verified in trixie via packages.debian.org); runtime libstdc++6 stays (trixie's is GCC 14's). Runbook API-image section updated to match. Fix commit d4867ba.
 - Status: fixed (d4867ba) — waits on CI #227 for confirmation.
 
+### CI-FAIL-050 [bug] CI #227 smoke fail — worker exits (1) at boot, template pack dir missing from the image
+- Date: 2026-12-28 · Ticket: P2-095 (CI run 52163232368 on 397d809, the CI-FAIL-049 trixie fix) · Severity: S1 (smoke red on main; image-size passed on the trixie fix; verify, cargo-deny, gitleaks green; Commits #227 passed)
+- Symptom: smoke fails 10s after compose up: `container detag-worker exited (1)`, then `smoke: FAILED — compose stack did not go healthy in 120s`. Worker's last log line: `detag-worker: template pack failed to load (PF_TEMPLATE_PACK_DIR): pack dir ./templates/prod is not a directory`. The api was up and listening; garage/postgres/redis/mailhog/web all healthy.
+- Cause: P2-095 added a fail-fast boot step (apps/worker/src/main.rs) that loads the pinned template pack from PF_TEMPLATE_PACK_DIR (default ./templates/prod, crates/core/src/config.rs:758) and exit(1)s on failure — but the worker runtime image never contained templates/ (only the binary is copied in), so the load cannot succeed in the image. Before P2-095 the worker never loaded the pack at boot, which is why CI #210–#225 were green. NOT a flake — deterministic on every boot; waiting cannot fix it.
+- Fix: `COPY templates /app/templates` in the Dockerfile.worker runtime stage, next to the models/registry.json copy (56K; worker ceiling 250 MB). The api never loads the pack, so Dockerfile.api is untouched. .dockerignore does not exclude templates/. Fix commit 9577f8c.
+- Status: fixed (9577f8c) — waits on CI #228 for confirmation.
+
 ## Closed issues (keep for history; prune to last 50)
 
 ### SCHEMA-DOC-001 [bug] `just test-lint-commits` red — schema-docs drift test hardcoded 20 tables, repo has 22 — FIXED
