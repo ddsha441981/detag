@@ -1054,6 +1054,13 @@
 - Fix: add PF_ENGINE_GPU_SMOKE to the worker/engine runbook row (default 0, test-only note) and regenerate the config table with `python3 scripts/gen_config_table.py`. Validated locally: gen_config_table.py --check OK, env_check.py OK (example=124 code=120 runbook=124), test_gen_config_table.py 6/6 OK.
 - Status: fixed — waits on the next CI run for confirmation.
 
+### CI-FAIL-049 [bug] CI #226 smoke + image-size fail — worker release link dies on ORT symbols (bookworm glibc 2.36 / GCC 12 too old)
+- Date: 2026-12-27 · Ticket: P2-095 (CI run 52117304698 on 38e67a5, the P2-095 merge) · Severity: S1 (smoke + image-size red on main; verify, cargo-deny, gitleaks green; Commits #226 passed)
+- Symptom: smoke + image-size both die at the Docker release build of detag-worker: `rust-lld: error: undefined symbol: __isoc23_strtoll / __isoc23_strtoull / _M_replace_cold` from libort_sys (onnxruntime) objects; `cargo build --release --bin detag-worker` exits 101. The api image still builds (48.8 MB, image-size OK). Local `just verify` is green — the failure is Docker-builder-only (DOCKER-001: no local Docker to reproduce).
+- Cause: the prebuilt ORT library (ort 2.0.0-rc.15, unchanged in Cargo.lock) is compiled against glibc 2.38+ and GCC 14 libstdc++; the bookworm base (glibc 2.36, GCC 12, libstdc++-12-dev) cannot resolve those symbols. Triggered by P2-095, which wired the first ORT session into the worker (detag_engine::pipeline via apps/worker/src/pipeline.rs, Session::builder in crates/engine/src/ort_runtime.rs:328); before that the worker never pulled ORT core objects into the link. NOT a flake — waiting cannot fix it.
+- Fix: move both Dockerfiles to trixie — builder lukemathwalker/cargo-chef:0.1.78-rust-1.99.1-slim-trixie (tag verified to exist via Hub API), runtime debian:trixie-slim (tag verified), libstdc++-12-dev -> libstdc++-14-dev (verified in trixie via packages.debian.org); runtime libstdc++6 stays (trixie's is GCC 14's). Runbook API-image section updated to match. Fix commit d4867ba.
+- Status: fixed (d4867ba) — waits on CI #227 for confirmation.
+
 ## Closed issues (keep for history; prune to last 50)
 
 ### SCHEMA-DOC-001 [bug] `just test-lint-commits` red — schema-docs drift test hardcoded 20 tables, repo has 22 — FIXED
