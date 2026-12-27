@@ -14,10 +14,10 @@
 ### API image (P0-083)
 
 `Dockerfile.api` is a multi-stage cargo-chef build (pinned
-`lukemathwalker/cargo-chef:0.1.78-rust-1.99.1-slim-bookworm`, matching
-`rust-toolchain.toml`) into a `debian:bookworm-slim` runtime: non-root
-user `detag` (uid 10001), `curl` + `ca-certificates` only (the binary
-links just glibc/libm/libgcc; the S3 client needs the CA bundle for
+`lukemathwalker/cargo-chef:0.1.78-rust-1.99.1-slim-trixie`, matching
+`rust-toolchain.toml`) into a `debian:trixie-slim` runtime: non-root
+user `detag` (uid 10001), `curl` + `ca-certificates` + `libstdc++6` (the binary
+links just glibc/libm/libgcc/libstdc++; the S3 client needs the CA bundle for
 TLS), `HEALTHCHECK` on `/healthz` (default port 8080). Build it with
 `docker build -f Dockerfile.api -t detag-api:<tag> .` — the build
 context excludes `target/` (100+ GB) via `.dockerignore`. NFR-63

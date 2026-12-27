@@ -4,7 +4,7 @@
 #   chef    — pinned cargo-chef + Rust 1.99.1 (matches rust-toolchain.toml)
 #   planner — dependency recipe from the workspace
 #   builder — compile deps (cached layer), then the api binary (release, stripped)
-#   runtime — debian:bookworm-slim, non-root, curl HEALTHCHECK
+#   runtime — debian:trixie-slim, non-root, curl HEALTHCHECK
 #
 # Build:  docker build -f Dockerfile.api -t detag-api:<tag> .
 # Gate:   just image-size-check  (fails if the image is >= 150 MB; the gate
@@ -13,8 +13,9 @@
 #
 # Live verification is deferred to CI (DOCKER-001: no working docker daemon
 # on this VM, and Hub pulls fail via the egress proxy). The size budget was
-# sanity-checked from the parts instead: debian:bookworm-slim (~80 MB
-# uncompressed / ~27 MB compressed, Hub API) + curl/ca-certificates
+# sanity-checked from the parts instead: debian:trixie-slim (bookworm-slim
+# measured ~80 MB uncompressed / ~27 MB compressed, Hub API; the trixie
+# figure is re-checked by the CI image-size gate) + curl/ca-certificates
 # (~15 MB uncompressed) + the stripped release binary (27.0 MB, measured
 # in P0-083 — the workspace release profile already sets
 # strip = "symbols", so the Dockerfile's strip step is belt-and-braces)
@@ -22,7 +23,7 @@
 # compressed against NFR-63's limit.
 
 # syntax=docker/dockerfile:1
-FROM lukemathwalker/cargo-chef:0.1.78-rust-1.99.1-slim-bookworm AS chef
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1.99.1-slim-trixie AS chef
 WORKDIR /app
 
 FROM chef AS planner
@@ -48,25 +49,32 @@ COPY . .
 # workspace release profile already sets strip = "symbols" (measured
 # 27.0 MB for the api binary in P0-083), so this is a no-op unless the
 # profile ever changes.
-# `libstdc++-12-dev`: P2-033's `ort` crate (ONNX Runtime is C++) makes the
+# `libstdc++-14-dev`: P2-033's `ort` crate (ONNX Runtime is C++) makes the
 # binary link `-lstdc++`, and the chef image ships no libstdc++.so — the
 # release link died on `rust-lld: error: unable to find library -lstdc++`
 # (CI-FAIL-041, smoke + image-size on the P2-033 merge push). The
 # versioned name matters: plain `libstdc++-dev` is a VIRTUAL package on
-# bookworm with no installation candidate — apt exits 100 (CI #161/#162);
-# bookworm's GCC is 12, so `libstdc++-12-dev` is the real package.
+# Debian with no installation candidate — apt exits 100 (CI #161/#162).
+# CI-FAIL-049: the prebuilt ORT library is compiled against glibc 2.38+
+# and GCC 14 libstdc++ (its objects reference `__isoc23_*` and
+# `_M_replace_cold`), which bookworm (glibc 2.36, GCC 12) cannot resolve
+# — CI #226 (P2-095 push) failed smoke + image-size on the worker link
+# once P2-095 wired the first ORT session into the worker. Trixie ships
+# glibc 2.40 and GCC 14, so `libstdc++-14-dev` is the real package.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends binutils libstdc++-12-dev \
+    && apt-get install -y --no-install-recommends binutils libstdc++-14-dev \
     && rm -rf /var/lib/apt/lists/* \
     && cargo build --release --bin detag-api \
     && cp target/release/detag-api /tmp/detag-api \
     && strip /tmp/detag-api
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 # curl: the HEALTHCHECK below. ca-certificates: the S3 client (aws-sdk-s3
 # over rustls) verifies TLS against the system CA bundle. libstdc++6: the
 # binary links libstdc++ dynamically since P2-033's `ort` (CI-FAIL-041) —
 # the loader needs the runtime lib, not just the builder's -dev package.
+# (CI-FAIL-049: trixie's libstdc++6 is GCC 14's, which the prebuilt ORT
+# library requires; bookworm's GCC 12 lib cannot provide `_M_replace_cold`.)
 # Nothing else: the binary links only glibc/libm/libgcc/libstdc++
 # (ldd, P0-083, updated P2-033) — no libssl.
 RUN apt-get update \
