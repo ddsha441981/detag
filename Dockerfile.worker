@@ -97,6 +97,15 @@ RUN mkdir -p /models && chown detag:detag /models
 # before the VOLUME line — writes after a VOLUME declaration are
 # discarded. The worker only reads the manifest (root-owned, 644).
 COPY models/registry.json /models/registry.json
+# The template pack (CI-FAIL-050): P2-095 made the worker load the
+# pinned pack at boot (main.rs: TemplatePack::load_pinned from
+# PF_TEMPLATE_PACK_DIR, default ./templates/prod) and exit(1) when it
+# fails — but the runtime image never contained templates/, so CI #227
+# smoke died on `container detag-worker exited (1)` with `pack dir
+# ./templates/prod is not a directory`. Copy the pack in like the
+# registry manifest above (56K; the worker ceiling is 250 MB). The api
+# never loads the pack, so Dockerfile.api needs no copy.
+COPY templates /app/templates
 VOLUME /models
 ENV PF_ENGINE_MODELS_DIR=/models
 USER detag
