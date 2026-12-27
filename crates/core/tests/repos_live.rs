@@ -1825,8 +1825,7 @@ async fn artifacts_gc_key_lookups() {
     .expect("create upload");
     let _ = upload;
     // Two artifacts: one expired an hour ago, one expiring tomorrow.
-    // (No artifacts repo insert yet — the GC only reads; the fixture
-    // inserts directly.)
+    // Inserted through the repo (P2-095), not raw SQL.
     let now = Utc::now();
     for (key, artifact_type, expires_at) in [
         (
@@ -1839,26 +1838,58 @@ async fn artifacts_gc_key_lookups() {
             "report",
             now + chrono::Duration::hours(24),
         ),
+        // The P2-095 'detections' type (migration
+        // 20261226132540): a detect_only job's detections.json.
+        (
+            "dev/2026-11/job-1/detections.json",
+            "detections",
+            now + chrono::Duration::hours(24),
+        ),
     ] {
-        sqlx::query(
-            "INSERT INTO artifacts (job_id, type, storage_key, bytes, sha256, expires_at) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+        let row = artifacts::insert(
+            &pool,
+            &artifacts::NewArtifact {
+                job_id: job.id,
+                r#type: artifact_type,
+                storage_key: key,
+                bytes: 10,
+                sha256: "bb",
+                expires_at,
+            },
         )
-        .bind(job.id)
-        .bind(artifact_type)
-        .bind(key)
-        .bind(10_i64)
-        .bind("bb")
-        .bind(expires_at)
-        .execute(&pool)
         .await
         .expect("insert artifact");
+        assert_eq!(row.job_id, job.id);
+        assert_eq!(row.r#type, artifact_type);
+        assert_eq!(row.storage_key, key);
     }
+
+    // Re-inserting the same (job_id, type) refreshes the row instead
+    // of duplicating it (P2-095 ON CONFLICT — a retried job rewrites
+    // its artifacts, it never doubles them).
+    let refreshed = artifacts::insert(
+        &pool,
+        &artifacts::NewArtifact {
+            job_id: job.id,
+            r#type: "output",
+            storage_key: "dev/2026-11/job-1/output-v2.png",
+            bytes: 20,
+            sha256: "cc",
+            expires_at: now + chrono::Duration::hours(24),
+        },
+    )
+    .await
+    .expect("re-insert output refreshes");
+    assert_eq!(refreshed.storage_key, "dev/2026-11/job-1/output-v2.png");
+    assert_eq!(refreshed.bytes, 20);
 
     let expired = artifacts::expired_storage_keys(&pool, now)
         .await
         .expect("expired_storage_keys");
-    assert_eq!(expired, vec!["dev/2026-11/job-1/output.png"]);
+    assert!(
+        expired.is_empty(),
+        "the refreshed output now expires in 24 h, so nothing is expired"
+    );
 
     let mut known = artifacts::all_storage_keys(&pool)
         .await
@@ -1867,8 +1898,9 @@ async fn artifacts_gc_key_lookups() {
     assert_eq!(
         known,
         vec![
+            "dev/2026-11/job-1/detections.json",
             "dev/2026-11/job-1/input.png",
-            "dev/2026-11/job-1/output.png",
+            "dev/2026-11/job-1/output-v2.png",
             "dev/2026-11/job-1/report.json",
         ]
     );

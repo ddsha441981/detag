@@ -29,7 +29,7 @@ pub const ENVIRONMENTS: [&str; 3] = ["dev", "staging", "prod"];
 /// The fixed artifact stems. `Input` is the uploaded original
 /// (`uploads.storage_key`); the rest are the `artifacts.type`
 /// values (`output|mask|preview_before|preview_after|report|
-/// `batch_zip`).
+/// `batch_zip`|`detections`, P2-095).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ArtifactKind {
     /// The uploaded original.
@@ -46,6 +46,9 @@ pub enum ArtifactKind {
     Report,
     /// A batch job's ZIP output (always `.zip`).
     BatchZip,
+    /// The detection document of a `detect_only` job (always
+    /// `.json`, P2-095).
+    Detections,
 }
 
 impl ArtifactKind {
@@ -59,6 +62,7 @@ impl ArtifactKind {
             Self::PreviewAfter => "preview_after",
             Self::Report => "report",
             Self::BatchZip => "batch",
+            Self::Detections => "detections",
         }
     }
 
@@ -72,6 +76,7 @@ impl ArtifactKind {
             "preview_after" => Some(Self::PreviewAfter),
             "report" => Some(Self::Report),
             "batch" => Some(Self::BatchZip),
+            "detections" => Some(Self::Detections),
             _ => None,
         }
     }
@@ -86,6 +91,7 @@ impl ArtifactKind {
         match self {
             Self::Report => Some("json"),
             Self::BatchZip => Some("zip"),
+            Self::Detections => Some("json"),
             _ => None,
         }
     }

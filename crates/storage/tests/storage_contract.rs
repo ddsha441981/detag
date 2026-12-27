@@ -186,3 +186,93 @@ async fn contract_abort_then_complete_fails() {
         Err(StorageError::Invalid(_))
     ));
 }
+
+#[tokio::test]
+async fn contract_bytes_round_trip() {
+    let store = MemoryStorage::new();
+    let bytes = b"fake png bytes".to_vec();
+    store
+        .put_bytes(KEY, bytes.clone(), "image/png")
+        .await
+        .expect("put bytes");
+    let back = store.get_bytes(KEY).await.expect("get bytes");
+    assert_eq!(back, bytes);
+
+    // head reports the stored size and content type.
+    let head = store.head(KEY).await.expect("head after put");
+    assert_eq!(head.size, bytes.len() as u64);
+    assert_eq!(head.content_type.as_deref(), Some("image/png"));
+    assert!(head.etag.is_some());
+}
+
+#[tokio::test]
+async fn contract_bytes_missing_is_not_found() {
+    let store = MemoryStorage::new();
+    assert!(matches!(
+        store.get_bytes(KEY).await,
+        Err(StorageError::NotFound { key }) if key == KEY
+    ));
+}
+
+#[tokio::test]
+async fn contract_bytes_overwrite_and_empty() {
+    let store = MemoryStorage::new();
+    store
+        .put_bytes(KEY, b"v1".to_vec(), "image/png")
+        .await
+        .expect("put v1");
+    store
+        .put_bytes(KEY, b"v2-longer".to_vec(), "image/png")
+        .await
+        .expect("put v2 overwrites");
+    assert_eq!(store.get_bytes(KEY).await.expect("get v2"), b"v2-longer");
+
+    // Empty bytes store and read back as empty.
+    store
+        .put_bytes(OTHER_KEY, Vec::new(), "application/json")
+        .await
+        .expect("put empty");
+    assert!(store
+        .get_bytes(OTHER_KEY)
+        .await
+        .expect("get empty")
+        .is_empty());
+    let head = store.head(OTHER_KEY).await.expect("head empty");
+    assert_eq!(head.size, 0);
+}
+
+#[tokio::test]
+async fn contract_bytes_metadata_only_reads_empty() {
+    let store = MemoryStorage::new();
+    // Seeded (metadata-only) objects carry no bytes: a multipart
+    // `complete` or `seed` records size 0, and `get_bytes` reads
+    // it back as empty rather than failing.
+    store.seed(KEY, "\"e1\"").await;
+    assert!(store.get_bytes(KEY).await.expect("get seeded").is_empty());
+}
+
+#[tokio::test]
+async fn contract_bytes_rejects_bad_args() {
+    let store = MemoryStorage::new();
+    for bad in ["", "/abs/path", "../escape", "a/../b"] {
+        assert!(
+            matches!(store.get_bytes(bad).await, Err(StorageError::Invalid(_))),
+            "get_bytes rejects {bad:?}"
+        );
+        assert!(
+            matches!(
+                store.put_bytes(bad, b"x".to_vec(), "image/png").await,
+                Err(StorageError::Invalid(_))
+            ),
+            "put_bytes rejects {bad:?}"
+        );
+    }
+    assert!(matches!(
+        store.put_bytes(KEY, b"x".to_vec(), "").await,
+        Err(StorageError::Invalid(_))
+    ));
+    assert!(matches!(
+        store.put_bytes(KEY, b"x".to_vec(), "   ").await,
+        Err(StorageError::Invalid(_))
+    ));
+}

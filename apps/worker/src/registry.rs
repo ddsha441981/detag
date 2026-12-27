@@ -7,17 +7,19 @@
 //! failing at the codec.
 //!
 //! Known kinds in Phase 0 are stubs: `ping` is the smoke probe
-//! (P0-082 enqueues it); `pipeline`, `cleanup`, `email` and
-//! `reconciliation` get their real handlers in later phases
-//! (pipeline in Phase 2, the rest with the features that own
-//! them). `catalog_sync` is the same shape (P1-061): the sync
-//! engine + the manual admin trigger are real, the nightly
-//! schedule (P1-082) enqueues `reconciliation` only until its
-//! handler lands. `reconciliation` IS real since P1-082 —
-//! when the context carries services the handler runs the
-//! nightly repair; without services it stays a stub (a stub
-//! handler only logs and acks — it never claims work
-//! happened).
+//! (P0-082 enqueues it); `cleanup`, `email` and `reconciliation`
+//! get their real handlers in later phases (the rest with the
+//! features that own them). `pipeline` IS real since P2-095 —
+//! mode `detect_only`, kind `image`, when the context carries
+//! services; without services it stays a stub (a stub handler
+//! only logs and acks — it never claims work happened).
+//! `catalog_sync` is the same shape (P1-061): the sync engine +
+//! the manual admin trigger are real, the nightly schedule
+//! (P1-082) enqueues `reconciliation` only until its handler
+//! lands. `reconciliation` IS real since P1-082 — when the
+//! context carries services the handler runs the nightly repair;
+//! without services it stays a stub (a stub handler only logs
+//! and acks — it never claims work happened).
 //!
 //! An unknown kind is quarantined, never executed: the job is
 //! acknowledged (no retry storm — retrying a kind this build
@@ -46,7 +48,8 @@ use std::time::Duration;
 pub enum JobKind {
     /// Smoke probe (P0-082): enqueued by `just smoke`, asserted done.
     Ping,
-    /// Image/video pipeline job (real handler in Phase 2).
+    /// Image/video pipeline job (real handler since P2-095:
+    /// mode `detect_only`, kind `image`).
     Pipeline,
     /// Artifact/result cleanup job.
     Cleanup,
@@ -240,14 +243,13 @@ async fn handle_ping(envelope: &JobEnvelope, ctx: &WorkerContext) -> Result<(), 
     Ok(())
 }
 
-/// Phase-0 stub: the real pipeline handler lands in Phase 2.
+/// P2-095: the `pipeline` handler is real for mode
+/// `detect_only` (kind `image`) when the context carries
+/// services — see `pipeline.rs`. Without services it stays the
+/// Phase-0 stub, and any other mode/kind fails the job closed
+/// (never stub-acked, never run as the wrong mode).
 async fn handle_pipeline(envelope: &JobEnvelope, ctx: &WorkerContext) -> Result<(), Error> {
-    tracing::info!(
-        job_id = %envelope.job_id,
-        queue = ctx.queue,
-        "pipeline handled (stub — real handler lands in Phase 2)"
-    );
-    Ok(())
+    crate::pipeline::handle_pipeline(envelope, ctx).await
 }
 
 /// Phase-0 stub: the real cleanup handler lands with retention.

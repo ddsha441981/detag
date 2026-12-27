@@ -103,6 +103,27 @@ async fn main() {
     // here is the same boot error (the queue connect above
     // already proved Redis is reachable).
     let worker_config = WorkerConfig::from_settings(&settings);
+    // The pipeline leg (P2-095): the engine from the pinned
+    // template pack + the S3 backend. A pack that fails to load
+    // or an engine that fails to build is a boot error — the
+    // worker cannot run pipeline jobs without them (fail fast,
+    // naming the setting, like the model registry above). A bad
+    // S3 config is the same boot error.
+    let engine = detag_engine::pipeline::DefaultEngine::new(
+        detag_engine::template_pack::TemplatePack::load_pinned(
+            std::path::Path::new(&settings.template_pack_dir),
+            settings.template_pack_version,
+        )
+        .unwrap_or_else(|err| {
+            eprintln!("detag-worker: template pack failed to load (PF_TEMPLATE_PACK_DIR): {err}");
+            std::process::exit(1);
+        }),
+        detag_engine::detect::PositionPriors::default(),
+    )
+    .unwrap_or_else(|err| {
+        eprintln!("detag-worker: engine failed to build: {err}");
+        std::process::exit(1);
+    });
     let services = Arc::new(WorkerServices {
         pool: pool.clone(),
         redis: create_pool(&settings.redis_url, &RedisPoolConfig::default()).unwrap_or_else(
@@ -113,6 +134,21 @@ async fn main() {
         ),
         clock: Arc::new(SystemClock),
         reconcile_config: ReconcileConfig::from_settings(&settings),
+        storage: detag_worker::storage_backend::StorageBackend::S3(
+            detag_storage::s3::S3Storage::new(detag_storage::s3::S3Config {
+                endpoint: settings.s3_endpoint.clone(),
+                bucket: settings.s3_bucket.clone(),
+                region: settings.s3_region.clone(),
+                access_key: settings.s3_access_key.clone(),
+                secret_key: settings.s3_secret_key.clone(),
+            })
+            .unwrap_or_else(|err| {
+                eprintln!("detag-worker: cannot build S3 storage (PF_S3_*): {err}");
+                std::process::exit(1);
+            }),
+        ),
+        engine: Arc::new(engine),
+        storage_env: settings.environment.clone(),
     });
     let (monitor, inflight) = build_monitor(&worker_config, hooks, &pool, Some(services))
         .await

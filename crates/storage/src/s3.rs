@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
 use aws_sdk_s3::presigning::PresigningConfig;
+use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart as SdkCompletedPart};
 use aws_sdk_s3::Client;
 use aws_smithy_types::error::metadata::ProvideErrorMetadata;
@@ -387,6 +388,55 @@ impl StorageProvider for S3Storage {
         }
         out.sort_by(|a, b| a.key.cmp(&b.key));
         Ok(out)
+    }
+
+    async fn get_bytes(&self, key: &str) -> Result<Vec<u8>, StorageError> {
+        validate_key(key)?;
+        let out = self
+            .client
+            .get_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .send()
+            .await
+            .map_err(|e| match service_code(&e) {
+                Some("NotFound" | "NoSuchKey" | "404") => StorageError::NotFound {
+                    key: key.to_string(),
+                },
+                _ => map_sdk_error(e),
+            })?;
+        let bytes = out
+            .body
+            .collect()
+            .await
+            .map_err(|e| StorageError::Backend(Box::new(e)))?
+            .into_bytes()
+            .to_vec();
+        Ok(bytes)
+    }
+
+    async fn put_bytes(
+        &self,
+        key: &str,
+        bytes: Vec<u8>,
+        content_type: &str,
+    ) -> Result<(), StorageError> {
+        validate_key(key)?;
+        if content_type.trim().is_empty() {
+            return Err(StorageError::Invalid(
+                "content_type must not be empty".to_string(),
+            ));
+        }
+        self.client
+            .put_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .body(ByteStream::from(bytes))
+            .content_type(content_type)
+            .send()
+            .await
+            .map_err(map_sdk_error)?;
+        Ok(())
     }
 }
 

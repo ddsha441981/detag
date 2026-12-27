@@ -447,6 +447,62 @@ pub async fn set_status(
     .ok_or(RepoError::NotFound)
 }
 
+/// Mark a job running (P2-095): status `running`, the stage it
+/// entered, `started_at` now. `NotFound` when the id does not
+/// exist. No transition validation here — see the module docs.
+/// A retry re-marks a job that is already `running`; that is
+/// fine, the run restarts from scratch.
+pub async fn mark_started(
+    pool: impl sqlx::Executor<'_, Database = sqlx::Postgres>,
+    id: Uuid,
+    stage: &str,
+) -> Result<Job, RepoError> {
+    sqlx::query_as!(
+        Job,
+        "UPDATE jobs SET status = 'running', stage = $2, started_at = now(), updated_at = now()
+         WHERE id = $1
+         RETURNING id, user_id, upload_id, kind, mode, params, status, stage,
+             progress, priority, lane, attempts, idempotency_key, error, attestation_id,
+             webhook_url, started_at, finished_at, created_at, updated_at, key_id",
+        id,
+        stage
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(RepoError::from_sqlx)?
+    .ok_or(RepoError::NotFound)
+}
+
+/// Mark a job terminal (P2-095): status (`succeeded` or
+/// `failed`), progress, the failure document (`None` on
+/// success), `finished_at` now, stage cleared — a finished job
+/// is in no stage. `NotFound` when the id does not exist. No
+/// transition validation here — see the module docs.
+pub async fn mark_finished(
+    pool: impl sqlx::Executor<'_, Database = sqlx::Postgres>,
+    id: Uuid,
+    status: &str,
+    progress: f32,
+    error: Option<serde_json::Value>,
+) -> Result<Job, RepoError> {
+    sqlx::query_as!(
+        Job,
+        "UPDATE jobs SET status = $2, progress = $3, error = $4, stage = NULL, finished_at = now(), updated_at = now()
+         WHERE id = $1
+         RETURNING id, user_id, upload_id, kind, mode, params, status, stage,
+             progress, priority, lane, attempts, idempotency_key, error, attestation_id,
+             webhook_url, started_at, finished_at, created_at, updated_at, key_id",
+        id,
+        status,
+        progress,
+        error
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(RepoError::from_sqlx)?
+    .ok_or(RepoError::NotFound)
+}
+
 /// Hold a suspended user's queued jobs (P1-008): every job
 /// with status `queued` becomes `held`, and returns how many
 /// were held. Only `queued` jobs move — a job already running

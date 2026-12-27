@@ -32,6 +32,10 @@ apalis-redis.workspace = true
 detag-core = { path = "../../crates/core" }
 detag-engine = { path = "../../crates/engine" }
 detag-mailer = { path = "../../crates/mailer" }
+detag-storage = { path = "../../crates/storage" }
+image.workspace = true
+hex.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 libc.workspace = true

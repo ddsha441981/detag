@@ -237,6 +237,7 @@ async fn worker_drains_the_outbox_over_smtp_and_exits_cleanly() {
     let mut child = ChildGuard(
         Command::new(env!("CARGO_BIN_EXE_detag-worker"))
             .env("PF_DATABASE_URL", &ctx.database_url)
+            .env("PF_TEMPLATE_PACK_DIR", pack_dir())
             .env("PF_REDIS_URL", &ctx.redis_url)
             .env("PF_SMTP_HOST", "127.0.0.1")
             .env("PF_SMTP_PORT", smtp_port.to_string())
@@ -310,4 +311,13 @@ async fn worker_drains_the_outbox_over_smtp_and_exits_cleanly() {
         .expect("fake smtp task joins");
 
     ctx.close().await;
+}
+
+/// The repo's `templates/prod` pack, absolute: the worker loads
+/// the pinned pack at boot (P2-095), and the default
+/// `PF_TEMPLATE_PACK_DIR` ("./templates/prod") is relative to
+/// the spawned binary's CWD — which is the package dir under
+/// `cargo test`, not the repo root.
+fn pack_dir() -> String {
+    format!("{}/../../templates/prod", env!("CARGO_MANIFEST_DIR"))
 }

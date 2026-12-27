@@ -17,6 +17,69 @@
 //! input backstop.
 
 use super::error::RepoError;
+use uuid::Uuid;
+
+/// One artifact row, exactly as the row holds it. `expires_at`
+/// is `created + plan TTL` (FR-J-09), computed by the caller
+/// with [`crate::quality_reports::expiry_for_ttl`]; the repo
+/// never knows a plan.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Artifact {
+    pub id: Uuid,
+    pub job_id: Uuid,
+    pub r#type: String,
+    pub storage_key: String,
+    pub bytes: i64,
+    pub sha256: String,
+    pub expires_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// An artifact to persist. `expires_at` is `created + plan TTL`,
+/// computed by the caller; `sha256` is the hex digest of the
+/// stored bytes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewArtifact<'a> {
+    pub job_id: Uuid,
+    pub r#type: &'a str,
+    pub storage_key: &'a str,
+    pub bytes: i64,
+    pub sha256: &'a str,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// Insert an artifact. A second artifact of the same type for
+/// the same job refreshes the row instead of duplicating it
+/// (retry-safe: the worker re-inserts the same three rows when
+/// apalis retries a job — `ON CONFLICT (job_id, type) DO
+/// UPDATE`). An unknown job fails with `ForeignKeyViolation`;
+/// a type outside the CHECK (`output|mask|preview_before|
+/// preview_after|report|batch_zip|detections`, P2-095) fails
+/// with `CheckViolation`.
+pub async fn insert(
+    pool: impl sqlx::Executor<'_, Database = sqlx::Postgres>,
+    artifact: &NewArtifact<'_>,
+) -> Result<Artifact, RepoError> {
+    sqlx::query_as!(
+        Artifact,
+        "INSERT INTO artifacts (job_id, type, storage_key, bytes, sha256, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (job_id, type) DO UPDATE
+           SET storage_key = EXCLUDED.storage_key, bytes = EXCLUDED.bytes,
+               sha256 = EXCLUDED.sha256, expires_at = EXCLUDED.expires_at
+         RETURNING id, job_id, type, storage_key, bytes, sha256, expires_at, created_at",
+        artifact.job_id,
+        artifact.r#type,
+        artifact.storage_key,
+        artifact.bytes,
+        artifact.sha256,
+        artifact.expires_at
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(RepoError::from_sqlx)
+}
+
 use chrono::{DateTime, Utc};
 use sqlx::{Executor, Postgres};
 
