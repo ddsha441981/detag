@@ -642,11 +642,11 @@
   - **AC:**
     - [x] e2e via worker green
 
-- [ ] **P2-096** — Manual mode guide
+- [x] **P2-096** — Manual mode guide
   - **Type:** docs · **Area:** engine/hints · **Est:** S · **Deps:** P2-095 · **Prio:** P1
   - **Spec:** When to use, expected quality behavior, screenshot flow for Phase 4.
   - **AC:**
-    - [ ] guide committed
+    - [x] guide committed
 
 ---
 

@@ -761,6 +761,7 @@ The report is a job-level document, not the engine's full `Report` and not a `qu
   | `hints[i].label` | `label_too_long` | a label over 128 chars |
 - **Check order:** mode rejections first (they need no DB — a request invalid on its face is rejected before quota or attestation are consulted), then the dims validation against the upload's stored dims (before the quota pre-check, so an invalid request never spends quota), then quota, then attestation. A body with no `upload_id` names no upload to validate against and reaches the stub; an upload with no probed dims yet skips the bounds check (the engine still validates at prepare time). Unknown `type` is rejected (422 `PF-2002`, the malformed-body path — serde cannot parse the untagged shape); unknown fields are ignored.
 - **Max sizes:** at most 50 hints; label at most 128 chars; coords are `u32` pixels inside the stored image (each side at most 8000 px, total at most 64 MP — P0-104); the jobs body cap is 1 MiB (over-cap is 413 `PF-2003`). No per-hint byte cap beyond the body cap — 50 hints fit in a few KiB, so the cap is never the binding limit.
+- **Operator guide:** `docs/manual-mode-guide.md` (P2-096) — when to use manual mode, expected quality behavior, and the screenshot flow the Phase 4 console must implement.
 
 ### Billing
 | Method | Path | Notes |
