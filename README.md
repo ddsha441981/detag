@@ -15,14 +15,17 @@ quality gates, observability. Provenance marks (C2PA) are preserved by
 default; stripping them is a gated feature, and invisible-watermark
 (SynthID-class) removal is research-only — see the compliance doc.
 
-## Status (2026-12-21)
+## Status (2026-12-28)
 
-**v0.9.0** released 2026-12-21 (tag `v0.9.0`) — epic E2.8
-(Engine facade & CLI) is 9/9 tickets done, COMPLETE, Phase 2
-at 89/102, 305/672 overall (Phase 0: 105/108, Phase 1: 111/111).
-2,137 tests green (`just verify`), CI #220 green on the P2-089 push
-(driver pushes main + tag); Commits #197 stays red (lowercase merge
-subject, historical, not rewritten).
+**v0.10.0** released 2026-12-28 (tag `v0.10.0`) — epic E2.9
+(Manual mode & hints) is 7/7 tickets done, COMPLETE, Phase 2
+at 96/102, 312/672 overall (Phase 0: 105/108, Phase 1: 111/111).
+2,209 tests green (`just verify`), CI #228 on the CI-FAIL-050 fix
+push is the re-test at mark time (CI #226 failed smoke +
+image-size on the ORT/glibc link, CI #227 failed smoke only on the
+missing template pack — both root causes proven, both fixed on
+main); Commits #197 stays red (lowercase merge subject, historical,
+not rewritten).
 
 Live now: JWT auth + email verify, API keys (create/rotate/revoke,
 per-key rate limits), roles + permission matrix, plans/quota/feature
@@ -32,8 +35,8 @@ admin usage view + CSV export, reconciliation, abuse spike detection,
 support tooling (user view/lookup, quota grants, refund guidance,
 ticket notes), email preferences + 21-template matrix.
 
-Not built yet: hints + manual mode (Phase 2, E2.9 next —
-current ticket P2-091 Hint to mask conversion) and the wiring of the
+Not built yet: model + asset governance (Phase 2, E2.10 next —
+current ticket P2-097 License audit) and the wiring of the
 engine into jobs — job creation is a 501 stub, so no watermark can be
 removed through the API yet. No console (Phase 4), no video pipeline
 (Phase 3), nothing deployed.
@@ -111,6 +114,16 @@ boot sweep, disk budget guard), and the engine architecture doc
 (`docs/03-ARCHITECTURE/12-engine-architecture.md` — stage graph,
 extension points, determinism, failure contract) — library + CLI
 code so far, with no job caller yet (Phase 3 wiring).
+
+Live in E2.9: the hints API schema (box/polygon hints, validated,
+PF-2008), hint-to-mask rasterization with policy dilation, auto +
+manual merge (hints precedence in union mode), the hint validation
+UX contract (field-level error shapes, api-spec section), the hint
+suite, detect_only wiring end-to-end via the worker (mask +
+detections, no pixel edit, counts as an image job), and the manual
+mode guide (`docs/manual-mode-guide.md` — when to use, expected
+quality behavior, screenshot flow for Phase 4) — library + API code
+so far, with no job caller yet (Phase 3 wiring).
 
 ## Known limitations (measured, 2026-12-07)
 
