@@ -652,11 +652,11 @@
 
 ## E2.10 — Model & asset governance (area: engine/assets)
 
-- [ ] **P2-097** — License audit
+- [x] **P2-097** — License audit
   - **Type:** chore · **Area:** engine/assets · **Est:** M · **Deps:** — · **Prio:** P1
   - **Spec:** Audit + record license of every model/asset (lama, dbnet, eval sets): redistribution allowed? attribution needed? docs/models.md table; nothing non-compliant ships.
   - **AC:**
-    - [ ] audit table complete
+    - [x] audit table complete
 
 - [ ] **P2-098** — ONNX export scripts
   - **Type:** chore · **Area:** engine/assets · **Est:** M · **Deps:** P2-097 · **Prio:** P1
