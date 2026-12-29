@@ -132,6 +132,7 @@ matching audit row, no copyleft license ships, no row is UNKNOWN.
 | Source | `https://huggingface.co/msbayindir/rag-chunker-models/resolve/main/PP-OCRv5_mobile_det_infer.onnx` |
 | Size | 4,748,769 bytes |
 | Registered | Yes — one of two entries in `models/registry.json` (v1) |
+| Reproduction | `docs/onnx-reproduction.md` (§ pp-ocrv5-mobile-det, paddle2onnx, opset 14) — `scripts/export_onnx.py verify` sha-checks it |
 
 **What it is.** PaddleOCR PP-OCRv5 mobile text detector (DBNet,
 mobile backbone) — an unmodified PaddleOCR export from the Hugging
@@ -381,6 +382,7 @@ validation set, and the trained model do not exist yet.
 | License | `Apache-2.0` |
 | Source | `https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx` |
 | Size | 208,044,816 bytes |
+| Reproduction | `docs/onnx-reproduction.md` (§ big-lama, torch 2.3.0, opset 17) — `scripts/export_onnx.py verify` sha-checks it |
 | Registered | Yes — one of two entries in `models/registry.json` (v1) |
 
 **What it is.** LaMa (big-lama) — the `Carve/LaMa-ONNX`

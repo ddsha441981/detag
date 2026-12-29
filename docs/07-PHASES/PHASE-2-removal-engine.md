@@ -658,11 +658,11 @@
   - **AC:**
     - [x] audit table complete
 
-- [ ] **P2-098** — ONNX export scripts
+- [x] **P2-098** — ONNX export scripts
   - **Type:** chore · **Area:** engine/assets · **Est:** M · **Deps:** P2-097 · **Prio:** P1
   - **Spec:** Scripts + instructions reproducing ONNX files from upstream (torch to onnx) with fixed opset; outputs sha256-matched to registry.
   - **AC:**
-    - [ ] reproduction documented
+    - [x] reproduction documented
 
 - [ ] **P2-099** — Registry pinning table
   - **Type:** feat · **Area:** engine/assets · **Est:** S · **Deps:** P2-098 · **Prio:** P1
