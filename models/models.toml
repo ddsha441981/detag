@@ -1,0 +1,30 @@
+# Registry pinning table (P2-099, E2.10) — the human-authored source of
+# truth for pinned models. `models/registry.json` is the machine-read
+# manifest boot verifies against (`ensure_models`, worker main);
+# `scripts/registry_pin_check.py` cross-checks this table against it
+# (`just registry-pin-check`). Re-pin ONLY through governance: an ADR
+# + this table + `registry.json` together. A sha mismatch means do
+# not ship and do not silently re-pin (P2-098 policy).
+#
+# Fields per model: id (registry model_id), version (the upstream
+# release identifier the pin corresponds to), sha256 (the real pin),
+# license, source (must equal the registry source_url).
+#
+# Versions: big-lama has no versioned upstream release — the version
+# is the Carve/LaMa-ONNX repo commit the published export came from
+# (docs/onnx-reproduction.md). pp-ocrv5-mobile-det is the official
+# Paddle 3.0.0 inference bundle.
+
+[[model]]
+id = "big-lama"
+version = "c3c0c9e468934d62e79c329e35d82dd09ff8c444"
+sha256 = "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6"
+license = "Apache-2.0"
+source = "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
+
+[[model]]
+id = "pp-ocrv5-mobile-det"
+version = "paddle3.0.0"
+sha256 = "d7fe3ea74652890722c0f4d02458b7261d9f5ae6c92904d05707c9eb155c7924"
+license = "Apache-2.0"
+source = "https://huggingface.co/msbayindir/rag-chunker-models/resolve/main/PP-OCRv5_mobile_det_infer.onnx"

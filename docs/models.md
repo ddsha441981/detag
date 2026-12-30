@@ -461,7 +461,10 @@ gated — exact noise is irreproducible, NOT a model failure).
   entry needs all five fields (`model_id`, `file`, `sha256`,
   `license`, `source_url`); unknown fields are rejected (a typo
   tripwire); the file name must be a plain file name (no `/`, no
-  `..`); the sha must be 64 lowercase hex chars.
+  `..`); the sha must be 64 lowercase hex chars. The human-authored
+  pinning table is `models/models.toml` (P2-099: `id`, `version`,
+  `sha256`, `license`, `source` per model); `just registry-pin-check`
+  fails if the table drifts from the manifest on any field.
 - Boot: `ensure_models` (P2-034) verifies on-disk files by streaming
   sha256, downloads missing ones from `source_url` (1 GiB cap),
   verifies the download before moving it into place, and refuses

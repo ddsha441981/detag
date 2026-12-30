@@ -664,11 +664,11 @@
   - **AC:**
     - [x] reproduction documented
 
-- [ ] **P2-099** — Registry pinning table
+- [x] **P2-099** — Registry pinning table
   - **Type:** feat · **Area:** engine/assets · **Est:** S · **Deps:** P2-098 · **Prio:** P1
   - **Spec:** models.toml: id, version, sha256, license, source; boot verifies; drift refuses start (tested).
   - **AC:**
-    - [ ] drift refusal tested
+    - [x] drift refusal tested
 
 - [ ] **P2-100** — Asset integrity CI
   - **Type:** chore · **Area:** engine/assets · **Est:** S · **Deps:** P2-099 · **Prio:** P1

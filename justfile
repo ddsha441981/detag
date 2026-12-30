@@ -275,6 +275,13 @@ calibrate:
 calibrate-check:
     cargo run -q -p detag-engine --bin pf-calibrate -- --check
 
+# Fail if the human-authored pinning table drifts from the machine-read
+# manifest (P2-099; CI runs this). Cross-checks models/models.toml
+# against models/registry.json: same model ids, and per model the
+# sha256, license and source agree exactly, with a non-empty version.
+registry-pin-check:
+    python3 scripts/registry_pin_check.py
+
 # Detection eval on the synthetic set (P2-028): badge precision/recall
 # over the P2-026 eval fixtures with the pinned prod pack. Prints the
 # numbers; it has NO pass/fail gate — the upgrade procedure runs this
