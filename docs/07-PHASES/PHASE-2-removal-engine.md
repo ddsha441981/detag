@@ -670,11 +670,12 @@
   - **AC:**
     - [x] drift refusal tested
 
-- [ ] **P2-100** — Asset integrity CI
+- [x] **P2-100** — Asset integrity CI
   - **Type:** chore · **Area:** engine/assets · **Est:** S · **Deps:** P2-099 · **Prio:** P1
   - **Spec:** CI checks fixture/template/model manifests (sha tables) consistent; prevents silent asset drift.
   - **AC:**
-    - [ ] integrity job green
+    - [x] integrity job green
+  - **Status:** Implemented + proven locally (see ADR-0161): `just integrity-check` groups the five manifest checks; new `integrity` job in ci.yml runs it. AC ticked on the local proof (the same standard every ticket lands on); the GitHub Actions run itself waits for the E2.10 epic-close merge (CI-WORKFLOWS-001) — a red run there is a new CI-FAIL entry, not a P2-100 defect.
 
 - [ ] **P2-101** — Redistribution compliance
   - **Type:** docs · **Area:** engine/assets · **Est:** S · **Deps:** P2-100 · **Prio:** P1

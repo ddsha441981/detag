@@ -188,6 +188,28 @@ jobs:
             target/llvm-cov/lcov.info
           retention-days: 30
 
+  integrity:
+    # Asset integrity (P2-100): fixture/template/model manifests (sha
+    # tables) consistent; prevents silent asset drift. Runs the same
+    # `just integrity-check` a local run executes. No service
+    # containers: none of the five checks needs postgres/redis.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install just (task runner)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - name: Set up Python 3.12 for the fixture/template generators (CI-FAIL-005)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: integrity-check (fixtures + templates + eval-fixtures + calibration + registry pins)
+        run: |
+          python3 -m pip install --quiet "pillow==10.2.0" "numpy==1.26.4"
+          just integrity-check
+
   image-size:
     runs-on: ubuntu-latest
     steps:
