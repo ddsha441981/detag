@@ -677,11 +677,12 @@
     - [x] integrity job green
   - **Status:** Implemented + proven locally (see ADR-0161): `just integrity-check` groups the five manifest checks; new `integrity` job in ci.yml runs it. AC ticked on the local proof (the same standard every ticket lands on); the GitHub Actions run itself waits for the E2.10 epic-close merge (CI-WORKFLOWS-001) — a red run there is a new CI-FAIL entry, not a P2-100 defect.
 
-- [ ] **P2-101** — Redistribution compliance
+- [x] **P2-101** — Redistribution compliance
   - **Type:** docs · **Area:** engine/assets · **Est:** S · **Deps:** P2-100 · **Prio:** P1
   - **Spec:** Statement of what is redistributed (models, synthesized templates), attribution file, takedown contact.
   - **AC:**
-    - [ ] statement committed
+    - [x] statement committed
+  - **Status:** Implemented (see docs/REDISTRIBUTION.md + NOTICE + owner-input-needed #13): statement covers the two pinned Apache-2.0 models (with version/sha/source), the in-house synthesized assets, the per-crate Rust deps, and the NOT-redistributed list (EAST GPL, VGG16/ImageNet, LPIPS spike, big-lama-int8 NO-GO, fixture fonts); NOTICE carries the LaMa + PaddleOCR attributions; takedown contact is the placeholder `abuse@detag.invalid` with the 72h SLA + intake queue committed to the Phase 4 status page — no real email/domain exists yet, owner-input-needed #13, safe default placeholder.
 
 - [ ] **P2-102** — Governance ADR
   - **Type:** docs · **Area:** engine/assets · **Est:** S · **Deps:** P2-101 · **Prio:** P1
