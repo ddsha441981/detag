@@ -1,0 +1,27 @@
+Detag
+Copyright 2026 Deendayal Kumawat
+
+This product includes software developed by third parties, listed
+below. The Detag source itself is licensed under the Apache License,
+Version 2.0 (see LICENSE); the third-party components below are
+redistributed under their own licenses, as stated.
+
+LaMa image inpainting (model `big-lama`)
+  Copyright 2021 Samsung Research
+  Licensed under the Apache License, Version 2.0.
+  Source: advimman/lama, re-hosted as Carve/LaMa-ONNX
+  (https://huggingface.co/Carve/LaMa-ONNX). Registry-pinned in
+  models/models.toml; see docs/models.md and docs/REDISTRIBUTION.md.
+
+PaddleOCR text detection (model `pp-ocrv5-mobile-det`)
+  Copyright PaddlePaddle Authors
+  Licensed under the Apache License, Version 2.0 (code and weights).
+  Source: PaddlePaddle PaddleOCR 3.0.0 inference bundle, mirrored at
+  https://huggingface.co/msbayindir/rag-chunker-models (unofficial
+  mirror; sha cross-checked against the published checksum, ADR-0098).
+  Registry-pinned in models/models.toml; see docs/models.md and
+  docs/REDISTRIBUTION.md.
+
+Rust dependencies are redistributed per-crate under their own
+licenses, gated by the cargo-deny allow-list in deny.toml (see
+docs/REDISTRIBUTION.md). No other third-party asset is redistributed.

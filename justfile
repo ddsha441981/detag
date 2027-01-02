@@ -278,6 +278,25 @@ calibrate:
 calibrate-check:
     cargo run -q -p detag-engine --bin pf-calibrate -- --check
 
+# Fail if the human-authored pinning table drifts from the machine-read
+# manifest (P2-099; CI runs this). Cross-checks models/models.toml
+# against models/registry.json: same model ids, and per model the
+# sha256, license and source agree exactly, with a non-empty version.
+registry-pin-check:
+    python3 scripts/registry_pin_check.py
+
+# Asset integrity (P2-100): every committed asset manifest must agree
+# with its source of truth — fixtures vs generator, template packs vs
+# generator, eval fixtures vs generator, calibration vs re-fit, pinning
+# table vs registry. One recipe so the CI integrity job and a local run
+# execute exactly the same steps. The on-disk model-byte check
+# (scripts/export_onnx.py verify) is NOT here: CI has no model files,
+# so it would fail on missing files, not on drift; the manifest
+# agreement above is the drift gate, and boot ensure_models + the
+# P2-098 probe own the on-disk bytes.
+integrity-check: fixtures-check templates-check eval-fixtures-check calibrate-check registry-pin-check
+    @echo "integrity-check OK: fixtures + templates + eval-fixtures + calibration + registry pins agree"
+
 # Detection eval on the synthetic set (P2-028): badge precision/recall
 # over the P2-026 eval fixtures with the pinned prod pack. Prints the
 # numbers; it has NO pass/fail gate — the upgrade procedure runs this

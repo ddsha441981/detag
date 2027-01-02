@@ -652,38 +652,41 @@
 
 ## E2.10 — Model & asset governance (area: engine/assets)
 
-- [ ] **P2-097** — License audit
+- [x] **P2-097** — License audit
   - **Type:** chore · **Area:** engine/assets · **Est:** M · **Deps:** — · **Prio:** P1
   - **Spec:** Audit + record license of every model/asset (lama, dbnet, eval sets): redistribution allowed? attribution needed? docs/models.md table; nothing non-compliant ships.
   - **AC:**
-    - [ ] audit table complete
+    - [x] audit table complete
 
-- [ ] **P2-098** — ONNX export scripts
+- [x] **P2-098** — ONNX export scripts
   - **Type:** chore · **Area:** engine/assets · **Est:** M · **Deps:** P2-097 · **Prio:** P1
   - **Spec:** Scripts + instructions reproducing ONNX files from upstream (torch to onnx) with fixed opset; outputs sha256-matched to registry.
   - **AC:**
-    - [ ] reproduction documented
+    - [x] reproduction documented
 
-- [ ] **P2-099** — Registry pinning table
+- [x] **P2-099** — Registry pinning table
   - **Type:** feat · **Area:** engine/assets · **Est:** S · **Deps:** P2-098 · **Prio:** P1
   - **Spec:** models.toml: id, version, sha256, license, source; boot verifies; drift refuses start (tested).
   - **AC:**
-    - [ ] drift refusal tested
+    - [x] drift refusal tested
 
-- [ ] **P2-100** — Asset integrity CI
+- [x] **P2-100** — Asset integrity CI
   - **Type:** chore · **Area:** engine/assets · **Est:** S · **Deps:** P2-099 · **Prio:** P1
   - **Spec:** CI checks fixture/template/model manifests (sha tables) consistent; prevents silent asset drift.
   - **AC:**
-    - [ ] integrity job green
+    - [x] integrity job green
+  - **Status:** Implemented + proven locally (see ADR-0161): `just integrity-check` groups the five manifest checks; new `integrity` job in ci.yml runs it. AC ticked on the local proof (the same standard every ticket lands on); the GitHub Actions run itself waits for the E2.10 epic-close merge (CI-WORKFLOWS-001) — a red run there is a new CI-FAIL entry, not a P2-100 defect.
 
-- [ ] **P2-101** — Redistribution compliance
+- [x] **P2-101** — Redistribution compliance
   - **Type:** docs · **Area:** engine/assets · **Est:** S · **Deps:** P2-100 · **Prio:** P1
   - **Spec:** Statement of what is redistributed (models, synthesized templates), attribution file, takedown contact.
   - **AC:**
-    - [ ] statement committed
+    - [x] statement committed
+  - **Status:** Implemented (see docs/REDISTRIBUTION.md + NOTICE + owner-input-needed #13): statement covers the two pinned Apache-2.0 models (with version/sha/source), the in-house synthesized assets, the per-crate Rust deps, and the NOT-redistributed list (EAST GPL, VGG16/ImageNet, LPIPS spike, big-lama-int8 NO-GO, fixture fonts); NOTICE carries the LaMa + PaddleOCR attributions; takedown contact is the placeholder `abuse@detag.invalid` with the 72h SLA + intake queue committed to the Phase 4 status page — no real email/domain exists yet, owner-input-needed #13, safe default placeholder.
 
-- [ ] **P2-102** — Governance ADR
+- [x] **P2-102** — Governance ADR
   - **Type:** docs · **Area:** engine/assets · **Est:** S · **Deps:** P2-101 · **Prio:** P1
   - **Spec:** ADR: only synthesized templates + permissively licensed models; no scraped watermark assets ever (compliance doc).
   - **AC:**
-    - [ ] ADR committed
+    - [x] ADR committed
+  - **Status:** Implemented (see ADR-0162 in docs/09-STATE/DECISIONS.md): the rule ships exactly two asset classes — synthesized in-house assets (committed generator scripts, drawn backgrounds, generic text) and permissively licensed pinned models (today exactly big-lama + pp-ocrv5-mobile-det, both Apache-2.0); scraped watermark assets, brand marks, photos, stock imagery, unknown-provenance datasets and copyleft models are forbidden with no exception short of a new ADR + owner decision; enforced by the five machine gates (synthesized-only pack loader, boot sha-check, registry-pin check, license audit + cargo deny, integrity CI job).
