@@ -684,8 +684,9 @@
     - [x] statement committed
   - **Status:** Implemented (see docs/REDISTRIBUTION.md + NOTICE + owner-input-needed #13): statement covers the two pinned Apache-2.0 models (with version/sha/source), the in-house synthesized assets, the per-crate Rust deps, and the NOT-redistributed list (EAST GPL, VGG16/ImageNet, LPIPS spike, big-lama-int8 NO-GO, fixture fonts); NOTICE carries the LaMa + PaddleOCR attributions; takedown contact is the placeholder `abuse@detag.invalid` with the 72h SLA + intake queue committed to the Phase 4 status page — no real email/domain exists yet, owner-input-needed #13, safe default placeholder.
 
-- [ ] **P2-102** — Governance ADR
+- [x] **P2-102** — Governance ADR
   - **Type:** docs · **Area:** engine/assets · **Est:** S · **Deps:** P2-101 · **Prio:** P1
   - **Spec:** ADR: only synthesized templates + permissively licensed models; no scraped watermark assets ever (compliance doc).
   - **AC:**
-    - [ ] ADR committed
+    - [x] ADR committed
+  - **Status:** Implemented (see ADR-0162 in docs/09-STATE/DECISIONS.md): the rule ships exactly two asset classes — synthesized in-house assets (committed generator scripts, drawn backgrounds, generic text) and permissively licensed pinned models (today exactly big-lama + pp-ocrv5-mobile-det, both Apache-2.0); scraped watermark assets, brand marks, photos, stock imagery, unknown-provenance datasets and copyleft models are forbidden with no exception short of a new ADR + owner decision; enforced by the five machine gates (synthesized-only pack loader, boot sha-check, registry-pin check, license audit + cargo deny, integrity CI job).
