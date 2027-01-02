@@ -146,19 +146,54 @@ impl BillingProvider for FakeProvider {
     }
 }
 
-/// The plans table is shared by every test binary (one
-/// scratch DB, `detag_api_harness`), and the checkout tests
-/// mutate it (`stripe_price_id` per plan) — so the tests that
-/// touch prices serialize on this mutex for their whole run.
-/// Without it two tests in this binary race: one sets
-/// business's price while the other asserts business has
-/// none (the first `checkout_validation` failure). The mutex
-/// only orders THIS binary: a concurrent admin_plans run can
-/// still interleave — each test therefore sets the exact
-/// price it needs immediately before the probe that reads it,
-/// and reads through its own app's catalog (cached 5 min, so
-/// a later DB change cannot move a price mid-test).
-static PRICE_GUARD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Postgres advisory-lock key serializing the checkout tests
+/// that mutate `plans` (below). Deliberately small: sqlx's
+/// migration lock is `0x3d32ad9e * CRC32(db_name)`, a multiple
+/// of `0x3d32ad9e` — this key can never equal it.
+const CHECKOUT_PRICE_GUARD_KEY: i64 = 727251;
+
+/// Cross-process price guard. The plans table is shared by
+/// every test binary (one scratch DB, `detag_api_harness`),
+/// and the checkout tests mutate it (`stripe_price_id` per
+/// plan) — so the tests that touch prices serialize for their
+/// whole run. The old guard was a tokio mutex, which only
+/// orders tests in ONE process; CI runs `cargo nextest`, one
+/// test per process, so two tests still wrote the same `plans`
+/// row at once (CI #230: `checkout_success_and_customer_reuse`
+/// set pro to `price_test_pro` while
+/// `checkout_provider_invalid_price_is_500` set it to
+/// `price_broken` — the first probe read `price_broken` and
+/// got 500; caught live on a local repro, 1 failure in 15
+/// paired runs). A Postgres advisory lock is process-proof: it
+/// is held on one dedicated pool connection for the whole
+/// test. Acquire AFTER spawning the app (it needs `app.pool`).
+/// Dropping the guard returns the connection to the pool; the
+/// lock itself is released when the app's pool closes at test
+/// end — every test owns its own pool, so nothing outlives the
+/// test. The lock only orders the checkout tests against each
+/// other: a concurrent admin_plans run can still interleave —
+/// each test therefore sets the exact price it needs
+/// immediately before the probe that reads it, and reads
+/// through its own app's catalog (cached 5 min, so a later DB
+/// change cannot move a price mid-test).
+struct PriceGuard {
+    _conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
+}
+
+impl PriceGuard {
+    async fn acquire(pool: &sqlx::PgPool) -> Self {
+        let mut conn = pool
+            .acquire()
+            .await
+            .expect("price guard: acquire connection");
+        sqlx::query("SELECT pg_advisory_lock($1)")
+            .bind(CHECKOUT_PRICE_GUARD_KEY)
+            .execute(&mut *conn)
+            .await
+            .expect("price guard: advisory lock");
+        Self { _conn: conn }
+    }
+}
 
 /// The request id: a valid UUID, echoed by the middleware.
 const REQUEST_ID: &str = "123e4567-e89b-42d3-a456-426614174109";
@@ -377,8 +412,8 @@ fn problem_code(res: &common::TestResponse) -> String {
 
 #[tokio::test]
 async fn checkout_guard() {
-    let _guard = PRICE_GUARD.lock().await;
     let (app, _clock, fake) = checkout_app(Utc::now()).await;
+    let _guard = PriceGuard::acquire(&app.pool).await;
     let (admin_id, admin_token) = make_role(
         &app,
         &format!("admin-{}@example.com", Uuid::now_v7()),
@@ -447,8 +482,8 @@ async fn checkout_unconfigured_returns_503() {
 
 #[tokio::test]
 async fn checkout_validation() {
-    let _guard = PRICE_GUARD.lock().await;
     let (app, _clock, fake) = checkout_app(Utc::now()).await;
+    let _guard = PriceGuard::acquire(&app.pool).await;
     let (_user_id, user_token) = make_role(
         &app,
         &format!("user-{}@example.com", Uuid::now_v7()),
@@ -539,8 +574,8 @@ async fn checkout_validation() {
 
 #[tokio::test]
 async fn checkout_success_and_customer_reuse() {
-    let _guard = PRICE_GUARD.lock().await;
     let (app, _clock, fake) = checkout_app(Utc::now()).await;
+    let _guard = PriceGuard::acquire(&app.pool).await;
     let (user_id, user_token) = make_role(
         &app,
         &format!("user-{}@example.com", Uuid::now_v7()),
@@ -595,7 +630,6 @@ async fn checkout_success_and_customer_reuse() {
 /// to the provider's metadata (Stripe) or notes (Razorpay).
 #[tokio::test]
 async fn checkout_passes_configured_gstin_to_the_provider() {
-    let _guard = PRICE_GUARD.lock().await;
     let fixtures = TestFixtures::from_env().await;
     let mut settings = fixtures.settings();
     settings.disposable_email_domains = "mailinator.com".to_string();
@@ -613,6 +647,7 @@ async fn checkout_passes_configured_gstin_to_the_provider() {
         provider,
     )
     .await;
+    let _guard = PriceGuard::acquire(&app.pool).await;
     let (user_id, user_token) = make_role(
         &app,
         &format!("user-{}@example.com", Uuid::now_v7()),
@@ -629,8 +664,8 @@ async fn checkout_passes_configured_gstin_to_the_provider() {
 
 #[tokio::test]
 async fn checkout_idempotent() {
-    let _guard = PRICE_GUARD.lock().await;
     let (app, _clock, fake) = checkout_app(Utc::now()).await;
+    let _guard = PriceGuard::acquire(&app.pool).await;
     let (_user_id, user_token) = make_role(
         &app,
         &format!("user-{}@example.com", Uuid::now_v7()),
@@ -711,9 +746,9 @@ async fn checkout_idempotent() {
 
 #[tokio::test]
 async fn checkout_idempotency_expires() {
-    let _guard = PRICE_GUARD.lock().await;
     let frozen_at = Utc::now();
     let (app, clock, fake) = checkout_app(frozen_at).await;
+    let _guard = PriceGuard::acquire(&app.pool).await;
     let email = format!("user-{}@example.com", Uuid::now_v7());
     let (_user_id, mut user_token) = make_role(&app, &email, "user").await;
     set_price(&app, "pro", "price_test_pro").await;
@@ -767,8 +802,8 @@ async fn checkout_idempotency_expires() {
 
 #[tokio::test]
 async fn checkout_provider_invalid_price_is_500() {
-    let _guard = PRICE_GUARD.lock().await;
     let (app, _clock, fake) = checkout_app(Utc::now()).await;
+    let _guard = PriceGuard::acquire(&app.pool).await;
     let (_user_id, user_token) = make_role(
         &app,
         &format!("user-{}@example.com", Uuid::now_v7()),
