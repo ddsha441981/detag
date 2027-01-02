@@ -205,6 +205,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install ffmpeg for the fixture generator (CI-FAIL-007)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: integrity-check (fixtures + templates + eval-fixtures + calibration + registry pins)
         run: |
           python3 -m pip install --quiet "pillow==10.2.0" "numpy==1.26.4"
