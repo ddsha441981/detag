@@ -15,17 +15,14 @@ quality gates, observability. Provenance marks (C2PA) are preserved by
 default; stripping them is a gated feature, and invisible-watermark
 (SynthID-class) removal is research-only — see the compliance doc.
 
-## Status (2026-12-28)
+## Status (2027-01-02)
 
-**v0.10.0** released 2026-12-28 (tag `v0.10.0`) — epic E2.9
-(Manual mode & hints) is 7/7 tickets done, COMPLETE, Phase 2
-at 96/102, 312/672 overall (Phase 0: 105/108, Phase 1: 111/111).
-2,209 tests green (`just verify`), CI #228 on the CI-FAIL-050 fix
-push is the re-test at mark time (CI #226 failed smoke +
-image-size on the ORT/glibc link, CI #227 failed smoke only on the
-missing template pack — both root causes proven, both fixed on
-main); Commits #197 stays red (lowercase merge subject, historical,
-not rewritten).
+**v0.11.0** released 2027-01-02 (tag `v0.11.0`) — epic E2.10
+(Model & asset governance) is 6/6 tickets done, COMPLETE, Phase 2
+at 102/102 — COMPLETE, 318/672 overall (Phase 0: 105/108,
+Phase 1: 111/111). 2,209 tests green (`just verify`), CI #229 on
+the v0.10.0 push fully green (streak 2: #228 + #229); Commits #197
+stays red (lowercase merge subject, historical, not rewritten).
 
 Live now: JWT auth + email verify, API keys (create/rotate/revoke,
 per-key rate limits), roles + permission matrix, plans/quota/feature
@@ -35,11 +32,11 @@ admin usage view + CSV export, reconciliation, abuse spike detection,
 support tooling (user view/lookup, quota grants, refund guidance,
 ticket notes), email preferences + 21-template matrix.
 
-Not built yet: model + asset governance (Phase 2, E2.10 next —
-current ticket P2-097 License audit) and the wiring of the
-engine into jobs — job creation is a 501 stub, so no watermark can be
-removed through the API yet. No console (Phase 4), no video pipeline
-(Phase 3), nothing deployed.
+Not built yet: the job pipeline (Phase 3, E3.1 Jobs domain next —
+current ticket P3-001 Jobs service + state machine) and the wiring
+of the engine into jobs — job creation is a 501 stub, so no watermark
+can be removed through the API yet. No console (Phase 4), no video
+pipeline (Phase 3 video epics), nothing deployed.
 
 Live in E2.1: media sniffing (incl. TIFF + AVIF), the image decoder
 matrix, EXIF + ICC + orientation handling, dimension guards, the decode
@@ -124,6 +121,18 @@ detections, no pixel edit, counts as an image job), and the manual
 mode guide (`docs/manual-mode-guide.md` — when to use, expected
 quality behavior, screenshot flow for Phase 4) — library + API code
 so far, with no job caller yet (Phase 3 wiring).
+
+Live in E2.10: the license audit (`scripts/license_audit_check.py`
+against `docs/models.md`), the ONNX export scripts
+(`scripts/export_onnx.py`, sha-gated), the registry pinning table
+(`models/models.toml` + `models/registry.json`, machine-checked),
+the asset integrity CI job (`just integrity-check` — fixtures,
+templates, eval fixtures, calibration, registry pins), the
+redistribution statement (`docs/REDISTRIBUTION.md` + `NOTICE` —
+what ships and what does not), and the governance ADR (ADR-0162 —
+only synthesized templates + permissively licensed models, no
+scraped watermark assets ever) — docs + machine gates so far, with
+no job caller yet (Phase 3 wiring).
 
 ## Known limitations (measured, 2026-12-07)
 
